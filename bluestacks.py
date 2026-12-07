@@ -18,8 +18,7 @@ def launch_bluestacks(port: int):
     if not os.path.exists(PLAYER_PATH):
         return False, f"BlueStacks не найден: {PLAYER_PATH}"
     
-    # В BlueStacks 5 указываем только имя инстанса. 
-    # Если у тебя один инстанс, он обычно "Nougat64". Если не сработает - попробуй "Pie64"
+    # В BlueStacks 5 только --instance. Если у тебя один инстанс - обычно "Nougat64"
     cmd = [PLAYER_PATH, "--instance", "Nougat64"]
     
     try:
