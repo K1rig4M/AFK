@@ -386,8 +386,8 @@ class MainWindow(QMainWindow):
         """)
 
 def run():
-    app = QApplication([]); app.setFont(QApplication.font())
-    w = MainWindow(); w.show(); sys.exit(app.exec())
+    app = QApplication.instance() or QApplication([]); app.setFont(QApplication.font())
+    w = MainWindow(); w.show(); app.exec()
 
 if __name__ == "__main__":
     run()
