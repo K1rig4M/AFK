@@ -13,7 +13,6 @@ def adb(port: int, *args, timeout=15):
     except FileNotFoundError: return False, f"ADB не найден: {ADB_PATH}"
 
 def connect_to_port(port: int):
-    """Принудительно подключаемся к порту"""
     try:
         subprocess.run([ADB_PATH, "connect", f"127.0.0.1:{port}"], capture_output=True, text=True, timeout=10)
         time.sleep(1)
@@ -29,7 +28,10 @@ def check_instance(port: int):
 def launch_bluestacks(port: int):
     if not os.path.exists(PLAYER_PATH):
         return False, f"BlueStacks не найден: {PLAYER_PATH}"
-    cmd = [PLAYER_PATH, "--instance", "Nougat64", "--instance-port", str(port)]
+    
+    # УБРАЛИ --instance-port! Теперь только --instance
+    cmd = [PLAYER_PATH, "--instance", "Nougat64"]
+    
     try:
         subprocess.Popen(cmd)
         return True, "BlueStacks запускается..."
@@ -37,11 +39,9 @@ def launch_bluestacks(port: int):
         return False, str(e)
 
 def launch_game(port: int):
-    # 1. Обязательно подключаемся
     if not connect_to_port(port):
         return False, f"Не удалось подключиться к порту {port}"
     
-    # 2. Ждем загрузки лаунчера (до 90 сек)
     start_time = time.time()
     while time.time() - start_time < 90:
         ok, focus = adb(port, "shell", "dumpsys", "window", "|", "grep", "mCurrentFocus", timeout=5)
@@ -51,7 +51,6 @@ def launch_game(port: int):
     else:
         return False, f"BlueStacks на порту {port} не загрузился за 90 секунд"
 
-    # 3. Запускаем игру
     return adb(port, "shell", "monkey", "-p", GAME_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
 def is_game_running(port: int):
