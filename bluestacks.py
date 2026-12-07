@@ -1,5 +1,6 @@
 import subprocess
 import os
+import time
 from config import ADB_PATH, GAME_PACKAGE, PLAYER_PATH
 
 def adb(port: int, *args, timeout=15):
@@ -17,10 +18,7 @@ def check_instance(port: int):
 def launch_bluestacks(port: int):
     if not os.path.exists(PLAYER_PATH):
         return False, f"BlueStacks не найден: {PLAYER_PATH}"
-    
-    # В BlueStacks 5 только --instance. Если у тебя один инстанс - обычно "Nougat64"
     cmd = [PLAYER_PATH, "--instance", "Nougat64"]
-    
     try:
         subprocess.Popen(cmd)
         return True, "BlueStacks запускается..."
@@ -28,6 +26,10 @@ def launch_bluestacks(port: int):
         return False, str(e)
 
 def launch_game(port: int):
+    # Сначала принудительно подключаемся к BlueStacks
+    subprocess.run([ADB_PATH, "connect", f"127.0.0.1:{port}"], capture_output=True, text=True)
+    time.sleep(1) # Даем время на подключение
+    # Теперь запускаем игру
     return adb(port, "shell", "monkey", "-p", GAME_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
 def is_game_running(port: int):
