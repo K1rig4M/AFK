@@ -121,6 +121,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Tanks Farm"); self.resize(1050, 720)
         self.accounts = load_accounts(); self.sidebar_visible = True
+        self.active_port = None
+        self.active_instance = None
         self.bot_worker = None
         QShortcut(QKeySequence(Qt.Key_F11), self).activated.connect(self.toggle_fullscreen)
         
@@ -197,6 +199,8 @@ class MainWindow(QMainWindow):
             self.sidebar_anim.setStartValue(QPoint(-240, 0)); self.sidebar_anim.setEndValue(QPoint(0, 0))
             self.toggle_btn.setText("<<"); self.restore_btn.hide()
             self.main_content_layout.setContentsMargins(260, 40, 40, 20); self.sidebar_visible = True
+        self.active_port = None
+        self.active_instance = None
         self.sidebar_anim.start()
 
     def toggle_fullscreen(self):
@@ -249,6 +253,8 @@ class MainWindow(QMainWindow):
         elif name == "settings": self.btn_settings.setChecked(True)
 
     def switch_account_page(self, name, port, instance):
+        self.active_port = port
+        self.active_instance = instance
         for i in range(self.tabs_layout.count()):
             w = self.tabs_layout.itemAt(i).widget()
             if isinstance(w, QPushButton): w.setChecked(False)
@@ -277,7 +283,7 @@ class MainWindow(QMainWindow):
         if not current_accounts:
             QMessageBox.warning(self, "Ошибка", "Сначала добавьте аккаунт!"); return
 
-        acc = current_accounts[0] 
+        acc = next((a for a in current_accounts if a["port"] == self.active_port), current_accounts[0])
         port = acc["port"]
         instance = acc.get("instance", "Pie64")
         
