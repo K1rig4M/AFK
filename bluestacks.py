@@ -16,8 +16,12 @@ def check_instance(port: int):
 
 def launch_bluestacks(port: int):
     if not os.path.exists(PLAYER_PATH):
-        return False, "Ошибка: BlueStacks не найден.\nНа Linux запуск недоступен, проверяй на Windows."
-    cmd = [PLAYER_PATH, "--instance", "Nougat64", "--instance-port", str(port)]
+        return False, f"BlueStacks не найден: {PLAYER_PATH}"
+    
+    # В BlueStacks 5 указываем только имя инстанса. 
+    # Если у тебя один инстанс, он обычно "Nougat64". Если не сработает - попробуй "Pie64"
+    cmd = [PLAYER_PATH, "--instance", "Nougat64"]
+    
     try:
         subprocess.Popen(cmd)
         return True, "BlueStacks запускается..."

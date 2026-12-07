@@ -13,7 +13,7 @@ else:
 
 if IS_WINDOWS:
     BS_DIR      = r"C:\Program Files\BlueStacks_nxt"
-    ADB_PATH    = os.path.join(BS_DIR, "adb.exe")
+    ADB_PATH    = os.path.join(BS_DIR, "HD-Adb.exe")
     PLAYER_PATH = os.path.join(BS_DIR, "HD-Player.exe")
 else:
     BS_DIR      = ""
