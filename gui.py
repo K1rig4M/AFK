@@ -131,7 +131,7 @@ class AddAccountDialog(QDialog):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("K1rig4M — Auto Farm"); self.resize(1050, 720)
+        self.setWindowTitle("Tanks Farm"); self.resize(1050, 720)
         self.accounts = load_accounts(); self.sidebar_visible = True
         self.bot_worker = None
         QShortcut(QKeySequence(Qt.Key_F11), self).activated.connect(self.toggle_fullscreen)
@@ -181,8 +181,8 @@ class MainWindow(QMainWindow):
         self.toggle_btn.clicked.connect(self.toggle_sidebar)
         hl.addWidget(self.toggle_btn); hl.addStretch(); sl.addLayout(hl)
         
-        self.title_label = QLabel("K1rig4M"); self.title_label.setStyleSheet("color: white; font-size: 22px; font-weight: 900; letter-spacing: 2px; border: none;"); sl.addWidget(self.title_label)
-        self.sub_label = QLabel("AUTO FARM"); self.sub_label.setStyleSheet("color: gray; font-size: 10px; font-weight: bold; letter-spacing: 4px; margin-bottom: 15px; border: none;"); sl.addWidget(self.sub_label)
+        self.title_label = QLabel("TANKS FARM"); self.title_label.setStyleSheet("color: white; font-size: 22px; font-weight: 900; letter-spacing: 2px; border: none;"); sl.addWidget(self.title_label)
+        self.sub_label = QLabel(""); self.sub_label.setStyleSheet("color: gray; font-size: 10px; font-weight: bold; letter-spacing: 4px; margin-bottom: 15px; border: none;"); sl.addWidget(self.sub_label)
         
         self.tabs_layout = QVBoxLayout(); self.tabs_layout.setSpacing(4)
         self.btn_today = self.create_nav_btn("Сегодня"); self.btn_queue = self.create_nav_btn("Очередь")

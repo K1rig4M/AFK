@@ -1,6 +1,6 @@
 import sys
 import time
-from PySide6.QtWidgets import QApplication, QSplashScreen, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from PySide6.QtCore import Qt, QThread, Signal
 import updater
 
@@ -9,16 +9,21 @@ class SplashWidget(QWidget):
         super().__init__()
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(400, 200)
-        self.setStyleSheet("background-color: #0B0914; border: 2px solid #7B2CBF; border-radius: 15px;")
+        self.setFixedSize(600, 300) # Сделали больше
+        self.setStyleSheet("background-color: #0B0914; border: 3px solid #7B2CBF; border-radius: 20px;")
+        
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
-        self.title = QLabel("K1rig4M")
-        self.title.setStyleSheet("color: #7B2CBF; font-size: 28px; font-weight: 900; letter-spacing: 3px; border: none;")
+        
+        # Убрали ник и AUTO FARM, оставили просто заголовок
+        self.title = QLabel("TANKS FARM")
+        self.title.setStyleSheet("color: #7B2CBF; font-size: 42px; font-weight: 900; letter-spacing: 5px; border: none;")
         self.title.setAlignment(Qt.AlignCenter)
+        
         self.status = QLabel("Проверка обновлений...")
-        self.status.setStyleSheet("color: gray; font-size: 12px; border: none;")
+        self.status.setStyleSheet("color: #a0a0a0; font-size: 16px; margin-top: 20px; border: none;")
         self.status.setAlignment(Qt.AlignCenter)
+        
         layout.addWidget(self.title)
         layout.addWidget(self.status)
 
@@ -49,8 +54,21 @@ def run_splash_and_update():
             import os
             os.execl(sys.executable, sys.executable, *sys.argv)
         else:
-            from gui import run as run_gui
-            run_gui()
+            # ДОБАВЛЯЕМ ОБРАБОТКУ ОШИБОК
+            try:
+                from gui import run as run_gui
+                run_gui()
+            except Exception as e:
+                import traceback
+                error_msg = traceback.format_exc()
+                # Показываем ошибку в консоли и окне
+                print(error_msg)
+                from PySide6.QtWidgets import QMessageBox
+                msg_box = QMessageBox()
+                msg_box.setWindowTitle("Ошибка GUI")
+                msg_box.setText("Не удалось запустить интерфейс!")
+                msg_box.setDetailedText(error_msg)
+                msg_box.exec()
     
     updater_thread.finished.connect(on_update_finished)
     updater_thread.start()
