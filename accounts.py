@@ -12,10 +12,10 @@ def save_accounts(accounts):
     with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
         json.dump(accounts, f, ensure_ascii=False, indent=2)
 
-def add_account(name, port):
+def add_account(name, port, instance):
     accounts = load_accounts()
     if any(a["port"] == port for a in accounts): return False, "Порт уже используется"
-    accounts.append({"name": name, "port": port, "battles": 0})
+    accounts.append({"name": name, "port": port, "instance": instance, "battles": 0})
     save_accounts(accounts)
     return True, "OK"
 

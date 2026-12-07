@@ -107,12 +107,14 @@ class AddAccountDialog(QDialog):
         inner_l = QVBoxLayout(container); inner_l.setContentsMargins(25, 25, 25, 25); inner_l.setSpacing(20)
         
         self.name_edit = QLineEdit(); self.name_edit.setPlaceholderText("Например: main_acc")
+        self.instance_edit = QLineEdit(); self.instance_edit.setPlaceholderText("Например: Pie64")
         self.name_edit.setStyleSheet(f"background: {c['sidebar_bg']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 8px; color: white; font-size: 14px;")
         self.port_spin = QSpinBox(); self.port_spin.setRange(5555, 65535); self.port_spin.setValue(5555)
         self.port_spin.setStyleSheet(f"background: {c['sidebar_bg']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 8px; color: white; font-size: 14px;")
         
         form = QFormLayout(); form.setSpacing(15)
         form.addRow(QLabel("Имя аккаунта"), self.name_edit); form.addRow(QLabel("Порт BlueStacks"), self.port_spin)
+        form.addRow(QLabel("Имя окна (Instance)"), self.instance_edit)
         form.setLabelAlignment(Qt.AlignLeft)
         for lbl in [form.labelForField(self.name_edit), form.labelForField(self.port_spin)]: lbl.setStyleSheet("color: white; border: none;")
             
@@ -126,7 +128,7 @@ class AddAccountDialog(QDialog):
         cancel_btn = QPushButton("Отмена"); cancel_btn.setStyleSheet("background: transparent; color: white; border: 1px solid gray; border-radius: 6px; padding: 8px 20px;"); cancel_btn.clicked.connect(self.reject)
         bl.addStretch(); bl.addWidget(cancel_btn); bl.addWidget(ok_btn); inner_l.addLayout(bl)
         
-    def get_data(self): return self.name_edit.text().strip(), self.port_spin.value()
+    def get_data(self): return self.name_edit.text().strip(), self.port_spin.value(), self.instance_edit.text().strip()
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -271,7 +273,7 @@ class MainWindow(QMainWindow):
     def load_dynamic_accounts(self):
         for acc in self.accounts: self.add_account_tab(acc["name"], acc["port"])
 
-    def add_account_tab(self, name, port):
+    def add_account_tab(self, name, port, instance="Pie64"):
         btn = self.create_nav_btn(name); btn.setProperty("is_account", True)
         btn.clicked.connect(lambda checked, n=name, p=port: self.switch_account_page(n, p)); self.tabs_layout.addWidget(btn)
         w = QWidget(); v = QVBoxLayout(w)
@@ -317,12 +319,12 @@ class MainWindow(QMainWindow):
     def on_add_account(self):
         d = AddAccountDialog(self)
         if d.exec():
-            name, port = d.get_data()
+            name, port, instance = d.get_data()
             if name:
                 ok, msg = add_account(name, port)
                 if ok: 
                     self.accounts = load_accounts() # <--- ОБНОВЛЕНИЕ
-                    self.add_account_tab(name, port); self.switch_account_page(name, port)
+                    self.add_account_tab(name, port, instance); self.switch_account_page(name, port)
                     self.log(f"Добавлен аккаунт: {name} (порт {port})")
                 else: QMessageBox.warning(self, "Ошибка", msg)
 
@@ -341,7 +343,7 @@ class MainWindow(QMainWindow):
         self.start_btn.setEnabled(False)
         self.console.clear()
 
-        self.bot_worker = BotWorker(port)
+        self.bot_worker = BotWorker(port, instance)
         self.bot_worker.log_signal.connect(self.log)
         self.bot_worker.finished_signal.connect(self.on_bot_finished)
         self.bot_worker.start()
