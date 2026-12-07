@@ -25,10 +25,24 @@ def launch_bluestacks(port: int):
     except Exception as e:
         return False, str(e)
 
+def wait_for_device(port: int, max_wait: int = 60):
+    """Ждем, пока BlueStacks не будет готов принять команду"""
+    start_time = time.time()
+    while time.time() - start_time < max_wait:
+        # Пробуем подключиться
+        subprocess.run([ADB_PATH, "connect", f"127.0.0.1:{port}"], capture_output=True, text=True)
+        time.sleep(1) # Даем ADB секунду на обработку
+        ok, out = adb(port, "get-state", timeout=5)
+        if ok and "device" in out:
+            return True
+        time.sleep(2) # Ждем перед следующей попыткой
+    return False
+
 def launch_game(port: int):
-    # Сначала принудительно подключаемся к BlueStacks
-    subprocess.run([ADB_PATH, "connect", f"127.0.0.1:{port}"], capture_output=True, text=True)
-    time.sleep(1) # Даем время на подключение
+    # Ждем, пока устройство реально не появится (до 60 секунд)
+    if not wait_for_device(port):
+        return False, f"BlueStacks не ответил за 60 секунд (порт {port})"
+    
     # Теперь запускаем игру
     return adb(port, "shell", "monkey", "-p", GAME_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
