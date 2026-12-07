@@ -20,7 +20,7 @@ else:
     ADB_PATH    = "adb"
     PLAYER_PATH = ""
 
-GAME_PACKAGE  = "com.tensquaregames.tanks" 
+GAME_PACKAGE  = "com.palmjoytech.shadowspeak" 
 
 ACCOUNTS_FILE = os.path.join(BASE_DIR, "accounts.json")
 TEMPLATES_DIR = os.path.join(BUNDLE_DIR, "assets", "templates")
