@@ -26,8 +26,19 @@ def check_instance(port: int):
     return ok and "device" in out
 
 def launch_bluestacks(port: int):
-    # Больше не запускаем BlueStacks сами, ждем, пока пользователь откроет окно
-    return True, f"Ожидание окна BlueStacks с портом {port} (откройте его вручную)"
+    if not os.path.exists(PLAYER_PATH):
+        return False, f"BlueStacks не найден: {PLAYER_PATH}"
+    
+    # Пытаемся запустить инстанс по имени.
+    # Если твой инстанс называется "Pie64" или "Nougat64", это сработает.
+    # В BlueStacks 5 обычно используется --instance "Pie64" или --instance "Nougat64".
+    cmd = [PLAYER_PATH, "--instance", "Pie64"]  # <--- ИМЯ ИНСТАНСА
+    
+    try:
+        subprocess.Popen(cmd)
+        return True, f"BlueStacks ({port}) запускается..."
+    except Exception as e:
+        return False, str(e)
 
 def launch_game(port: int):
     # 1. Подключаемся к порту
@@ -45,12 +56,10 @@ def launch_game(port: int):
         return False, f"BlueStacks на порту {port} не отвечает за 90 секунд"
 
     # 3. Умное нажатие "Домой": проверяем, где мы находимся
-    # Если мы в магазине приложений, нажимаем "Домой"
     ok, focus = adb(port, "shell", "dumpsys", "window", "|", "grep", "mCurrentFocus", timeout=5)
     if "launcher" not in focus.lower() and "home" not in focus.lower():
-        # Мы не в главном меню, нажимаем кнопку "Домой" (KEYCODE_HOME = 3)
         adb(port, "shell", "input", "keyevent", "3")
-        time.sleep(3) # Даем время на переход
+        time.sleep(3)
 
     # 4. Запускаем игру
     return adb(port, "shell", "monkey", "-p", GAME_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
