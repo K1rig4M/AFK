@@ -5,3 +5,7 @@ accounts.json
 dist/
 build/
 *.spec
+tufup_keys/
+tufup_repo/
+tufup_keys/
+tufup_repo/
