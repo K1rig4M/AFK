@@ -145,7 +145,7 @@ class BotWorker(QThread):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Tanks Farm"); self.resize(1050, 720)
+        self.setWindowTitle(" "); self.resize(1050, 720)
         self.accounts = load_accounts(); self.sidebar_visible = True
         self.workers = {}          # имя аккаунта -> BotWorker
         self.status_labels = {}    # имя аккаунта -> QLabel на странице аккаунта
@@ -187,7 +187,7 @@ class MainWindow(QMainWindow):
         self.toggle_btn.setStyleSheet("background: transparent; color: gray; border: none; font-weight: bold;"); self.toggle_btn.clicked.connect(self.toggle_sidebar)
         hl.addWidget(self.toggle_btn); hl.addStretch(); sl.addLayout(hl)
         
-        self.title_label = QLabel("TANKS FARM"); self.title_label.setStyleSheet("color: #7B2CBF; font-size: 22px; font-weight: 900; letter-spacing: 2px; border: none;"); sl.addWidget(self.title_label)
+        self.title_label = QLabel(""); self.title_label.hide()
         self.sub_label = QLabel(""); self.sub_label.setStyleSheet("color: gray; font-size: 10px; font-weight: bold; letter-spacing: 4px; margin-bottom: 15px; border: none;"); sl.addWidget(self.sub_label)
         
         self.tabs_layout = QVBoxLayout(); self.tabs_layout.setSpacing(4)

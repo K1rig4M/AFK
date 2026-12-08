@@ -17,9 +17,9 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build
         run: |
-          pyinstaller --onefile --windowed --name TanksFarm --add-data "assets;assets" main.py
+          pyinstaller --onefile --windowed --name App --add-data "assets;assets" main.py
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TanksFarm-Windows
-          path: dist/TanksFarm.exe
+          name: App-Windows
+          path: dist/App.exe
