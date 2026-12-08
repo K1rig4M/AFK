@@ -2,7 +2,7 @@ import sys
 import random
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QLineEdit, QSpinBox,
+    QLabel, QPushButton, QLineEdit, QSpinBox, QComboBox,
     QDialog, QFormLayout, QMessageBox, QFrame, QScrollArea, QTextEdit
 )
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QPointF, QPropertyAnimation, QEasingCurve, QPoint
@@ -10,6 +10,7 @@ from PySide6.QtGui import QPainter, QColor, QBrush, QKeySequence, QShortcut, QFo
 from accounts import load_accounts, add_account, remove_account
 import bluestacks
 import config
+import farming
 
 THEMES = {
     "violet": {"name": "Фиолетовый вайб", "bg_main": "#0B0914", "sidebar_bg": "#110A1A", "accent": "#7B2CBF", "border": "#4A1B7A", "console_bg": "#0A0A10"}
@@ -74,22 +75,28 @@ class AddAccountDialog(QDialog):
         self.name_edit = QLineEdit(); self.name_edit.setPlaceholderText("Например: main_acc")
         self.name_edit.setStyleSheet(f"background: {c['sidebar_bg']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 8px; color: white; font-size: 14px;")
         
-        self.port_spin = QSpinBox(); self.port_spin.setRange(5555, 65535); self.port_spin.setValue(5555)
+        self.port_spin = QSpinBox(); self.port_spin.setRange(0, 65535); self.port_spin.setValue(0)
+        self.port_spin.setSpecialValueText("авто (из настроек BlueStacks)")
         self.port_spin.setStyleSheet(f"background: {c['sidebar_bg']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 8px; color: white; font-size: 14px;")
         
-        self.instance_edit = QLineEdit(); self.instance_edit.setPlaceholderText("Например: BlueStacks App Player 1")
+        # Список окон берём из bluestacks.conf: показываем имя из менеджера, храним внутреннее (Pie64_5)
+        self.instance_edit = QComboBox(); self.instance_edit.setEditable(True)
+        for inst in bluestacks.list_instances():
+            port = f", порт {inst['port']}" if inst["port"] else ""
+            self.instance_edit.addItem(f"{inst['display']}  ({inst['name']}{port})", inst["name"])
+        self.instance_edit.lineEdit().setPlaceholderText("Pie64_1 или BlueStacks App Player 1")
         self.instance_edit.setStyleSheet(f"background: {c['sidebar_bg']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 8px; color: white; font-size: 14px;")
         
         form = QFormLayout(); form.setSpacing(15)
         form.addRow(QLabel("Имя аккаунта"), self.name_edit)
-        form.addRow(QLabel("Порт BlueStacks"), self.port_spin)
-        form.addRow(QLabel("Имя окна"), self.instance_edit)
+        form.addRow(QLabel("Окно BlueStacks"), self.instance_edit)
+        form.addRow(QLabel("Порт (запасной)"), self.port_spin)
         form.setLabelAlignment(Qt.AlignLeft)
         for lbl in [form.labelForField(self.name_edit), form.labelForField(self.port_spin), form.labelForField(self.instance_edit)]: lbl.setStyleSheet("color: white; border: none;")
             
         inner_l.addLayout(form)
         line = QFrame(); line.setFrameShape(QFrame.HLine); line.setStyleSheet("background: gray; border: none; height: 1px;"); inner_l.addWidget(line)
-        info = QLabel("Порт — номер окна (Настройки BlueStacks).\nИмя окна — как в Менеджере (например, BlueStacks App Player 1).")
+        info = QLabel("Окно выбирается из списка инстансов BlueStacks. Порт определяется автоматически при каждом запуске — вручную указывай, только если авто не работает.\nВ настройках КАЖДОГО окна включи: Дополнительно → Android Debug Bridge.")
         info.setWordWrap(True); info.setStyleSheet("color: gray; font-size: 12px; border: none;"); inner_l.addWidget(info)
         
         bl = QHBoxLayout(); bl.setSpacing(10)
@@ -97,33 +104,51 @@ class AddAccountDialog(QDialog):
         cancel_btn = QPushButton("Отмена"); cancel_btn.setStyleSheet("background: transparent; color: white; border: 1px solid gray; border-radius: 6px; padding: 8px 20px;"); cancel_btn.clicked.connect(self.reject)
         bl.addStretch(); bl.addWidget(cancel_btn); bl.addWidget(ok_btn); inner_l.addLayout(bl)
         
-    def get_data(self): return self.name_edit.text().strip(), self.port_spin.value(), self.instance_edit.text().strip()
+    def get_data(self):
+        cb = self.instance_edit
+        text = cb.currentText().strip()
+        idx = cb.currentIndex()
+        # если текст совпадает с пунктом списка — берём внутреннее имя, иначе то, что ввели руками
+        if idx >= 0 and cb.itemText(idx) == text:
+            instance = cb.itemData(idx)
+        else:
+            found = bluestacks.resolve_instance(text)
+            instance = found["name"] if found else text
+        return self.name_edit.text().strip(), self.port_spin.value(), instance
 
 class BotWorker(QThread):
+    """Один поток = один аккаунт = одно окно BlueStacks. Потоки работают параллельно."""
     log_signal = Signal(str)
-    finished_signal = Signal(bool, str)
-    def __init__(self, port, instance):
-        super().__init__(); self.port = port; self.instance = instance
+    finished_signal = Signal(str, bool, str)   # имя аккаунта, успех, сообщение
+
+    def __init__(self, account):
+        super().__init__()
+        self.acc = account
+        self._stop = False
+
+    def stop(self): self._stop = True
+
     def run(self):
-        self.log_signal.emit(f"Запуск окна {self.instance}...")
-        ok, msg = bluestacks.launch_bluestacks(self.port, self.instance)
-        if not ok:
-            self.finished_signal.emit(False, msg); return
-        self.log_signal.emit("Ожидание загрузки эмулятора...")
-        ok, msg = bluestacks.launch_game(self.port)
-        if ok:
-            self.finished_signal.emit(True, "Игра запущена!")
-        else:
-            self.finished_signal.emit(False, msg)
+        name = self.acc["name"]
+        log = lambda m: self.log_signal.emit(f"[{name}] {m}")
+        try:
+            ok, msg, serial = bluestacks.start_account(
+                self.acc.get("instance", ""), self.acc.get("port", 0),
+                log=log, stop_check=lambda: self._stop)
+            if ok:
+                log(msg)
+                farming.farm_account(serial, log=log, stop_check=lambda: self._stop)
+            self.finished_signal.emit(name, ok, msg)
+        except Exception as e:
+            self.finished_signal.emit(name, False, f"Сбой: {e}")
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Tanks Farm"); self.resize(1050, 720)
         self.accounts = load_accounts(); self.sidebar_visible = True
-        self.active_port = None
-        self.active_instance = None
-        self.bot_worker = None
+        self.workers = {}          # имя аккаунта -> BotWorker
+        self.status_labels = {}    # имя аккаунта -> QLabel на странице аккаунта
         QShortcut(QKeySequence(Qt.Key_F11), self).activated.connect(self.toggle_fullscreen)
         
         self.central_widget = QWidget(); self.setCentralWidget(self.central_widget)
@@ -199,8 +224,6 @@ class MainWindow(QMainWindow):
             self.sidebar_anim.setStartValue(QPoint(-240, 0)); self.sidebar_anim.setEndValue(QPoint(0, 0))
             self.toggle_btn.setText("<<"); self.restore_btn.hide()
             self.main_content_layout.setContentsMargins(260, 40, 40, 20); self.sidebar_visible = True
-        self.active_port = None
-        self.active_instance = None
         self.sidebar_anim.start()
 
     def toggle_fullscreen(self):
@@ -220,21 +243,35 @@ class MainWindow(QMainWindow):
         lbl = QLabel(text); lbl.setStyleSheet("font-size: 24px; font-weight: bold; color: white; margin-bottom: 20px; border: none;"); return lbl
 
     def load_dynamic_accounts(self):
-        for acc in self.accounts: self.add_account_tab(acc["name"], acc["port"], acc.get("instance", ""))
+        for acc in self.accounts: self.add_account_tab(acc)
 
-    def add_account_tab(self, name, port, instance):
+    def _instance_title(self, instance):
+        d = bluestacks.resolve_instance(instance)
+        return f"{d['display']} ({d['name']})" if d else f"{instance} — не найдено в BlueStacks!"
+
+    def add_account_tab(self, acc):
+        name = acc["name"]; instance = acc.get("instance", ""); port = acc.get("port", 0)
         btn = self.create_nav_btn(name); btn.setProperty("is_account", True)
-        btn.clicked.connect(lambda checked, n=name, p=port, i=instance: self.switch_account_page(n, p, i)); self.tabs_layout.addWidget(btn)
+        btn.clicked.connect(lambda checked=False, n=name: self.switch_account_page(n)); self.tabs_layout.addWidget(btn)
         w = QWidget(); v = QVBoxLayout(w)
         hl = QHBoxLayout(); hl.addWidget(self.create_header(name)); hl.addStretch()
+        rb = QPushButton("Запустить"); rb.setObjectName("addBtn"); rb.setFixedHeight(30); rb.setCursor(Qt.PointingHandCursor)
+        rb.clicked.connect(lambda checked=False, n=name: self.start_account(n)); hl.addWidget(rb)
         db = QPushButton("Удалить"); db.setObjectName("delBtn"); db.setCursor(Qt.PointingHandCursor)
-        db.clicked.connect(lambda: self.delete_account(name, port)); hl.addWidget(db); v.addLayout(hl)
-        info = QLabel(f"Порт: {port} | Окно: {instance}"); info.setStyleSheet("color: gray; font-size: 14px; border: none;"); v.addWidget(info); v.addStretch()
-        self.pages[f"acc_{port}"] = w; self.content_layout.addWidget(w); w.hide()
+        db.clicked.connect(lambda checked=False, n=name: self.delete_account(n)); hl.addWidget(db); v.addLayout(hl)
+        port_txt = str(port) if port else "авто"
+        info = QLabel(f"Окно: {self._instance_title(instance)} | Порт: {port_txt}"); info.setStyleSheet("color: gray; font-size: 14px; border: none;"); v.addWidget(info)
+        st = QLabel("Статус: остановлен"); st.setStyleSheet("color: gray; font-size: 14px; border: none;"); v.addWidget(st)
+        self.status_labels[name] = st
+        v.addStretch()
+        self.pages[f"acc_{name}"] = w; self.content_layout.addWidget(w); w.hide()
 
-    def delete_account(self, name, port):
+    def delete_account(self, name):
+        if name in self.workers and self.workers[name].isRunning():
+            QMessageBox.warning(self, "Ошибка", "Аккаунт сейчас работает — дождись окончания."); return
         if DeleteConfirmDialog(name, self).exec():
-            remove_account(port); pn = f"acc_{port}"
+            remove_account(name); self.accounts = load_accounts(); pn = f"acc_{name}"
+            self.status_labels.pop(name, None)
             if pn in self.pages: self.pages[pn].deleteLater(); del self.pages[pn]
             for i in range(self.tabs_layout.count()):
                 w = self.tabs_layout.itemAt(i).widget()
@@ -252,14 +289,12 @@ class MainWindow(QMainWindow):
         elif name == "autostart": self.btn_autostart.setChecked(True)
         elif name == "settings": self.btn_settings.setChecked(True)
 
-    def switch_account_page(self, name, port, instance):
-        self.active_port = port
-        self.active_instance = instance
+    def switch_account_page(self, name):
         for i in range(self.tabs_layout.count()):
             w = self.tabs_layout.itemAt(i).widget()
             if isinstance(w, QPushButton): w.setChecked(False)
         for p in self.pages.values(): p.hide()
-        pn = f"acc_{port}"
+        pn = f"acc_{name}"
         if pn in self.pages: self.pages[pn].show()
         for i in range(self.tabs_layout.count()):
             w = self.tabs_layout.itemAt(i).widget()
@@ -271,34 +306,50 @@ class MainWindow(QMainWindow):
             name, port, instance = d.get_data()
             if name and instance:
                 ok, msg = add_account(name, port, instance)
-                if ok: 
+                if ok:
                     self.accounts = load_accounts()
-                    self.add_account_tab(name, port, instance); self.switch_account_page(name, port, instance)
-                    self.log(f"Добавлен: {name} (порт {port}, окно {instance})")
+                    acc = next(a for a in self.accounts if a["name"] == name)
+                    self.add_account_tab(acc); self.switch_account_page(name)
+                    self.log(f"Добавлен: {name} (окно {self._instance_title(instance)})")
                 else: QMessageBox.warning(self, "Ошибка", msg)
 
+    def _set_status(self, name, text, color="gray"):
+        lbl = self.status_labels.get(name)
+        if lbl: lbl.setText(f"Статус: {text}"); lbl.setStyleSheet(f"color: {color}; font-size: 14px; border: none;")
+
+    def _update_start_btn(self):
+        running = sum(1 for w in self.workers.values() if w.isRunning())
+        self.start_btn.setText(f"Работают: {running}" if running else "Запустить ботов")
+
+    def start_account(self, name):
+        if name in self.workers and self.workers[name].isRunning():
+            self.log(f"[{name}] уже запущен"); return
+        acc = next((a for a in load_accounts() if a["name"] == name), None)
+        if not acc: return
+        worker = BotWorker(acc)
+        worker.log_signal.connect(self.log)
+        worker.finished_signal.connect(self.on_bot_finished)
+        self.workers[name] = worker
+        self._set_status(name, "запуск...", "#E0C060")
+        worker.start()
+        self._update_start_btn()
+
     def on_start_bots(self):
-        if self.bot_worker and self.bot_worker.isRunning(): return
-        current_accounts = load_accounts()
-        if not current_accounts:
+        accs = load_accounts()
+        if not accs:
             QMessageBox.warning(self, "Ошибка", "Сначала добавьте аккаунт!"); return
+        for acc in accs:          # все окна параллельно; старт самих окон разнесён по времени в bluestacks.py
+            self.start_account(acc["name"])
 
-        acc = next((a for a in current_accounts if a["port"] == self.active_port), current_accounts[0])
-        port = acc["port"]
-        instance = acc.get("instance", "Pie64")
-        
-        self.start_btn.setText("Запуск..."); self.start_btn.setEnabled(False)
-        self.console.clear()
+    def on_bot_finished(self, name, success, msg):
+        self.log(f"[{name}] {'УСПЕХ' if success else 'ОШИБКА'}: {msg}")
+        self._set_status(name, msg, "#55CC77" if success else "#FF5555")
+        self._update_start_btn()
 
-        self.bot_worker = BotWorker(port, instance)
-        self.bot_worker.log_signal.connect(self.log)
-        self.bot_worker.finished_signal.connect(self.on_bot_finished)
-        self.bot_worker.start()
-
-    def on_bot_finished(self, success, msg):
-        self.start_btn.setText("Запустить ботов"); self.start_btn.setEnabled(True)
-        if success: self.log(f"УСПЕХ: {msg}"); QMessageBox.information(self, "Успех", msg)
-        else: self.log(f"ОШИБКА: {msg}"); QMessageBox.critical(self, "Ошибка", msg)
+    def closeEvent(self, e):
+        for w in self.workers.values(): w.stop()
+        for w in self.workers.values(): w.wait(3000)
+        super().closeEvent(e)
 
     def apply_theme(self):
         c = get_colors()
@@ -323,9 +374,17 @@ class MainWindow(QMainWindow):
             QPushButton#delBtn:hover {{ background: #FF5555; color: white; }}
         """)
 
+_main_window = None
+
+def show_main_window():
+    """Вызывается из splash.py внутри уже работающего app.exec()."""
+    global _main_window
+    _main_window = MainWindow(); _main_window.show()
+    return _main_window
+
 def run():
     app = QApplication.instance() or QApplication([])
-    w = MainWindow(); w.show(); app.exec()
+    show_main_window(); app.exec()
 
 if __name__ == "__main__":
     run()

@@ -1,7 +1,6 @@
 import sys
-import time
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, QTimer
 import updater
 
 class SplashWidget(QWidget):
@@ -48,28 +47,27 @@ def run_splash_and_update():
     
     def on_update_finished(status, msg):
         splash.set_status(msg)
-        time.sleep(1.5)
-        splash.close()
-        if status == "updated":
-            import os
-            os.execl(sys.executable, sys.executable, *sys.argv)
-        else:
-            # ДОБАВЛЯЕМ ОБРАБОТКУ ОШИБОК
-            try:
-                from gui import run as run_gui
-                run_gui()
-            except Exception as e:
-                import traceback
-                error_msg = traceback.format_exc()
-                # Показываем ошибку в консоли и окне
-                print(error_msg)
-                from PySide6.QtWidgets import QMessageBox
-                msg_box = QMessageBox()
-                msg_box.setWindowTitle("Ошибка GUI")
-                msg_box.setText("Не удалось запустить интерфейс!")
-                msg_box.setDetailedText(error_msg)
-                msg_box.exec()
-    
+        QTimer.singleShot(1200, lambda: start_gui(splash))
+
+    def start_gui(splash):
+        # Модули ещё не импортированы, поэтому свежие файлы из updates/ подхватятся без перезапуска
+        try:
+            import gui
+            gui.show_main_window()
+            splash.close()  # закрываем ПОСЛЕ показа главного окна, иначе Qt решит, что окон нет, и выйдет
+        except Exception:
+            import traceback
+            error_msg = traceback.format_exc()
+            print(error_msg)
+            splash.hide()
+            from PySide6.QtWidgets import QMessageBox
+            msg_box = QMessageBox()
+            msg_box.setWindowTitle("Ошибка GUI")
+            msg_box.setText("Не удалось запустить интерфейс! Удалите папку updates рядом с exe и попробуйте снова.")
+            msg_box.setDetailedText(error_msg)
+            msg_box.exec()
+            app.quit()
+
     updater_thread.finished.connect(on_update_finished)
     updater_thread.start()
     app.exec()

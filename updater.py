@@ -1,41 +1,60 @@
+"""
+Авто-апдейтер. ВАЖНО: в PyInstaller --onefile модули импортируются из архива внутри exe,
+а не из .py рядом с ним. Поэтому скачиваем файлы в папку updates/ рядом с exe,
+а main.py ставит перехватчик импорта, который берёт их оттуда.
+"""
 import os
+import sys
 import urllib.request
 
 REPO_URL = "https://raw.githubusercontent.com/K1rig4M/AFK/main/"
-VERSION_FILE = "version.txt"
+
+if getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+UPDATE_DIR = os.path.join(BASE_DIR, "updates")
+VERSION_FILE = os.path.join(UPDATE_DIR, "version.txt")
+UPDATABLE = ["config", "accounts", "bluestacks", "farming", "gui"]
+
+
+def _get(name, timeout):
+    req = urllib.request.Request(REPO_URL + name + "?nocache=1",
+                                 headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8")
+
 
 def get_local_version():
-    if os.path.exists(VERSION_FILE):
-        with open(VERSION_FILE, "r") as f:
+    try:
+        with open(VERSION_FILE, "r", encoding="utf-8") as f:
             return f.read().strip()
-    return "1.0.0"
+    except OSError:
+        return "0"
+
 
 def check_and_update():
+    if not getattr(sys, "frozen", False):
+        return "ok", "Режим разработки, обновление пропущено"
     try:
-        local_v = get_local_version()
-        try:
-            req = urllib.request.Request(REPO_URL + VERSION_FILE)
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                remote_v = resp.read().decode().strip()
-        except:
-            return "ok", "Нет интернета, запускаем локальную версию"
+        remote_v = _get("version.txt", 5).strip()
+    except Exception:
+        return "ok", "Нет интернета, запускаем текущую версию"
+    if remote_v == get_local_version():
+        return "ok", f"Последняя версия {remote_v}"
 
-        if remote_v != local_v:
-            files_to_update = ["gui.py", "bluestacks.py", "config.py", "farming.py"]
-            for filename in files_to_update:
-                try:
-                    req = urllib.request.Request(REPO_URL + filename)
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        content = resp.read().decode()
-                    with open(filename, "w", encoding="utf-8") as f:
-                        f.write(content)
-                except Exception as e:
-                    return "error", f"Ошибка скачивания {filename}: {e}"
-            
-            with open(VERSION_FILE, "w", encoding="utf-8") as f:
-                f.write(remote_v)
-            return "updated", f"Обновлено до {remote_v}"
-        else:
-            return "ok", "Последняя версия"
-    except Exception as e:
-        return "error", str(e)
+    # Сначала качаем всё в память: если что-то упадёт, старые файлы не испортятся
+    files = {}
+    for mod in UPDATABLE:
+        try:
+            files[mod] = _get(mod + ".py", 15)
+        except Exception as e:
+            return "error", f"Ошибка скачивания {mod}.py: {e}"
+    os.makedirs(UPDATE_DIR, exist_ok=True)
+    for mod, content in files.items():
+        with open(os.path.join(UPDATE_DIR, mod + ".py"), "w", encoding="utf-8") as f:
+            f.write(content)
+    with open(VERSION_FILE, "w", encoding="utf-8") as f:
+        f.write(remote_v)
+    return "updated", f"Обновлено до {remote_v}"
