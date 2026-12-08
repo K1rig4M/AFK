@@ -9,7 +9,8 @@ except Exception:
 
 ERR_DIR = os.path.join(config.BASE_DIR, "errors")
 LOG_FILE = os.path.join(config.BASE_DIR, "app.log")
-FEATURES = {"afk": True, "mail": True, "story": False, "human": True}
+FEATURES = {"afk": True, "mail": True, "story": False, "human": True,
+            "guild": False, "guild_level": "low"}
 MAX_FIGHTS = 20
 
 
@@ -91,10 +92,10 @@ class Bot:
                     return x0 + x + full.shape[1] // 2, y0 + y + full.shape[0] // 2
         return None
 
-    def tap(self, pos, pause=0.9):
+    def tap(self, pos, pause=0.9, exact=False):
         x, y = pos
         if self.human:
-            if random.random() < 0.05:  # мисклик: чуть мимо, потом как надо
+            if not exact and random.random() < 0.05:  # мисклик: чуть мимо, потом как надо
                 self._input(x + random.choice((-1, 1)) * random.randint(25, 45), y + random.randint(-15, 15))
                 self.sleep(0.8)
                 self.grab()  # мисклик мог что-то открыть
@@ -124,9 +125,11 @@ class Bot:
             if not self.afk_got:
                 self.log("АФК-прибыль получена")
             self.afk_got = True
-            self.tap((430, 450))
+            self.tap((430, int(self.img.shape[0] * 0.23)))
+        elif p := self.find("confirm"):
+            self.tap(p, 3)
         elif p := self.find("take"):
-            self.tap(p if afk else (225, 1110))
+            self.tap(p if afk else (p[0] - 407, p[1]))
         elif p := self.find("close1", "close2", "close3"):
             self.log("Закрываю окно")
             self.tap(p)
@@ -182,8 +185,8 @@ class Bot:
         if not (p := self.find("take_all")):
             self.save_error("почта не открылась")
             return "ошибка"
-        self.tap(p, 3)
-        self.tap((430, 1700))  # закрыть список полученного
+        self.tap((p[0], p[1] - 22), 3, exact=True)
+        self.tap((430, int(self.img.shape[0] * 0.12)))  # закрыть список полученного
         self.grab()
         self.popup(afk)
         self.grab()
@@ -194,9 +197,9 @@ class Bot:
     def afk(self):
         if self.afk_got:
             return "забрана при входе"
-        if not self.go("battle", "afk_bar", True):
+        if not (p := self.go("battle", "afk_bar", True)):
             return "ошибка"
-        self.tap((390, 1470), 2)  # сундук над наградами
+        self.tap((p[0] + 296, p[1] - 160), 2)  # сундук над наградами
         for _ in range(3):
             self.grab()
             if not self.popup(True):
@@ -208,9 +211,14 @@ class Bot:
             return "ошибка"
         fights = fails = idle = 0
         end = time.time() + 1800
-        while fights < MAX_FIGHTS and time.time() < end:
+        while time.time() < end:
             self.grab()
-            if p := self.find("fight"):  # раньше popup: у меню отряда тоже есть крестик
+            if p := self.find("confirm"):
+                self.tap(p, 4, exact=True)
+                fails = idle = 0
+            elif fights >= MAX_FIGHTS:
+                break
+            elif p := self.find("fight"):  # раньше popup: у меню отряда тоже есть крестик
                 self.tap(p, 3)
                 fights, fails, idle = fights + 1, 0, 0
                 self.log(f"Бой {fights}")
@@ -226,11 +234,47 @@ class Bot:
                 return f"недоступна (вероятно, нужен уровень), боёв: {fights}"
             else:  # экран наград или что-то незнакомое
                 idle += 1
-                if idle > 8:
+                if idle > 20:
                     self.save_error("незнакомый экран в сюжетке")
                     break
-                self.tap((430, 450), 2)
+                if idle % 4 == 0:
+                    self.tap((430, int(self.img.shape[0] * 0.23)))
+                self.sleep(2)
         return f"доступна, боёв: {fights}"
+
+    def orange(self, x, y):
+        """Есть ли в этом месте жёлто-оранжевая кнопка."""
+        roi = self.img[max(y - 20, 0):y + 20, max(x - 80, 0):x + 80]
+        if roi.size == 0:
+            return False
+        h, s, v = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
+        return float(((h >= 8) & (h <= 35) & (s > 120) & (v > 150)).mean()) > 0.5
+
+    def guild(self, level):
+        if not self.go("konoha", "mail", False):
+            return "ошибка"
+        if not (p := self.find("guild")):
+            self.save_error("не нашёл вкладку Гильдия")
+            return "ошибка"
+        self.tap(p, 4)
+        self.tap((494, self.img.shape[0] - 685), 3, exact=True)  # «Вклад в Гильдию»
+        self.grab()
+        x = self.find("close1", "close2", "close3")
+        buttons = [(x[0] - 124, x[1] + dy) for dy in (313, 537, 763)] if x else []
+        # тратим валюту только если на своих местах все три кнопки
+        if not buttons or not all(self.orange(*b) for b in buttons):
+            self.save_error("окно вклада не узнано или вклад уже сделан")
+            result = "не сделан"
+        else:
+            index = {"low": 0, "mid": 1, "high": 2}.get(level, 0)
+            self.tap(buttons[index], 3, exact=True)
+            self.tap((430, int(self.img.shape[0] * 0.08)))
+            result = "нажат: " + ("серебро", "100 золота", "300 золота")[index]
+        self.grab()
+        if x := self.find("close1", "close2", "close3"):
+            self.tap(x)
+        self.go("konoha", "mail", False)
+        return result
 
     def snapshot(self, path):
         """Картинка с ником, силой, валютой и главой."""
@@ -281,6 +325,8 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
                 run("АФК-прибыль", bot.afk)
             if f["mail"]:
                 run("Почта", lambda: bot.mail(f["afk"]))
+            if f["guild"]:
+                run("Вклад в гильдию", lambda: bot.guild(f["guild_level"]))
             if f["story"]:
                 run("Сюжетка", lambda: bot.story(f["afk"]))
         else:

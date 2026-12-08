@@ -638,11 +638,17 @@ class MainWindow(QMainWindow):
         fc = card(); fl = QVBoxLayout(fc); fl.setContentsMargins(24, 18, 24, 18); fl.setSpacing(14)
         saved = {**farming.FEATURES, **acc.get("features", {})}
         for fkey, title in [("afk", "Забирать АФК-прибыль"), ("mail", "Забирать почту"),
-                            ("story", "Авто-сюжетка"), ("human", "Вести себя как человек (паузы, мисклики)")]:
+                            ("story", "Авто-сюжетка"), ("guild", "Вклад в гильдию"), ("human", "Вести себя как человек (паузы, мисклики)")]:
             row = QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
             sw = Switch(); sw.setChecked(saved[fkey])
             sw.toggled.connect(lambda on, n=name, k=fkey: self.set_feature(n, k, on))
             row.addWidget(sw); fl.addLayout(row)
+        lv = QComboBox()
+        for val, title in [("low", "Низкий — серебро"), ("mid", "Средний — 100 золота"), ("high", "Высокий — 300 золота")]:
+            lv.addItem(title, val)
+        lv.setCurrentIndex(lv.findData(saved["guild_level"]))
+        lv.activated.connect(lambda i, n=name, c=lv: self.set_feature(n, "guild_level", c.itemData(i)))
+        row = QHBoxLayout(); row.addWidget(label("Размер вклада")); row.addStretch(); row.addWidget(lv); fl.addLayout(row)
         v.addWidget(fc)
         v.addWidget(label("ОКНО BLUESTACKS ДЛЯ ЭТОГО АККАУНТА", "section"))
         combo = QComboBox()
