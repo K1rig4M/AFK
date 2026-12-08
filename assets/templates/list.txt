@@ -1,0 +1,14 @@
+close1.png
+close2.png
+close3.png
+server.png
+afk_title.png
+take.png
+konoha.png
+battle.png
+mail.png
+take_all.png
+back.png
+boss.png
+fight.png
+in_battle.png

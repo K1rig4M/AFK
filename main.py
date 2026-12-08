@@ -4,6 +4,9 @@ import sys
 
 import updater
 
+# чтобы PyInstaller вшил это в exe: обновляемые файлы он не анализирует
+import cv2, numpy, platform, traceback, zipfile  # noqa: E401,F401
+
 
 class _UpdatesFinder:
     """Если в updates/ есть свежий gui.py/bluestacks.py — импортируем его вместо вшитого в exe."""

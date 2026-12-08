@@ -13,7 +13,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, QThread, Signal, QPointF, QRectF, 
 from PySide6.QtGui import (QPainter, QColor, QBrush, QPen, QKeySequence, QShortcut,
                            QLinearGradient, QFont)
 
-from accounts import load_accounts, add_account, remove_account
+from accounts import load_accounts, add_account, remove_account, update_account
 import bluestacks
 import config
 import farming
@@ -289,6 +289,18 @@ class ThemeCard(QWidget):
             p.drawLine(QPointF(cpos.x() - 1, cpos.y() + 3.5), QPointF(cpos.x() + 5, cpos.y() - 3.5))
 
 
+class Switch(QCheckBox):
+    def __init__(self):
+        super().__init__(); self.setFixedSize(46, 26); self.setCursor(Qt.PointingHandCursor)
+
+    def hitButton(self, pos): return self.rect().contains(pos)
+
+    def paintEvent(self, e):
+        c = get_colors(); p = QPainter(self); p.setRenderHint(QPainter.Antialiasing); p.setPen(Qt.NoPen)
+        p.setBrush(QColor(c["accent"] if self.isChecked() else c["border"])); p.drawRoundedRect(self.rect(), 13, 13)
+        p.setBrush(QColor("#FFFFFF")); p.drawEllipse(QPointF(33 if self.isChecked() else 13, 13), 10, 10)
+
+
 # ═══════════════════════════════ ДИАЛОГИ ═══════════════════════════════
 
 class FancyDialog(QDialog):
@@ -374,7 +386,8 @@ class BotWorker(QThread):
                 log=log, stop_check=lambda: self._stop)
             if ok:
                 log(msg)
-                farming.farm_account(serial, log=log, stop_check=lambda: self._stop)
+                farming.farm_account(serial, log=log, stop_check=lambda: self._stop,
+                                     features=self.acc.get("features"))
             self.finished_signal.emit(name, ok, msg)
         except Exception as e:
             self.finished_signal.emit(name, False, f"Сбой: {e}")
@@ -424,7 +437,10 @@ class MainWindow(QMainWindow):
 
         head = QVBoxLayout(); head.setSpacing(2)
         self.page_title = label("", "pageTitle"); self.page_sub = label("", "pageSub")
-        head.addWidget(self.page_title); head.addWidget(self.page_sub); ml.addLayout(head)
+        head.addWidget(self.page_title); head.addWidget(self.page_sub)
+        top_row = QHBoxLayout(); top_row.addLayout(head); top_row.addStretch()
+        rep = button("Отчёт об ошибках"); rep.clicked.connect(self.on_report)
+        top_row.addWidget(rep, 0, Qt.AlignTop); ml.addLayout(top_row)
 
         self.stack = QStackedWidget(); ml.addWidget(self.stack, 1)
 
@@ -461,6 +477,7 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(page); v.setContentsMargins(0, 0, 6, 0); v.setSpacing(16); return v
 
     def log(self, msg):
+        farming.write_log(msg)
         ts = time.strftime("%H:%M:%S"); self.log_lines.append((ts, msg))
         self.log_lines = self.log_lines[-500:]
         self.console.append(self._log_html(ts, msg))
@@ -595,11 +612,33 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(); bl.setSpacing(10)
         rb = button("▶   Запустить", "primary"); rb.clicked.connect(lambda checked=False, n=name: self.start_account(n))
         db = button("Удалить", "danger"); db.clicked.connect(lambda checked=False, n=name: self.delete_account(n))
-        bl.addWidget(rb); bl.addStretch(); bl.addWidget(db); cl.addSpacing(6); cl.addLayout(bl)
-        v.addWidget(c); v.addStretch()
+        sb = button("■   Стоп"); sb.clicked.connect(lambda checked=False, n=name: n in self.workers and self.workers[n].stop())
+        bl.addWidget(rb); bl.addWidget(sb); bl.addStretch(); bl.addWidget(db); cl.addSpacing(6); cl.addLayout(bl)
+        v.addWidget(c)
+        v.addWidget(label("ФУНКЦИИ", "section"))
+        fc = card(); fl = QVBoxLayout(fc); fl.setContentsMargins(24, 18, 24, 18); fl.setSpacing(14)
+        saved = {**farming.FEATURES, **acc.get("features", {})}
+        for fkey, title in [("afk", "Забирать АФК-прибыль"), ("mail", "Забирать почту"),
+                            ("story", "Авто-сюжетка"), ("human", "Вести себя как человек (паузы, мисклики)")]:
+            row = QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
+            sw = Switch(); sw.setChecked(saved[fkey])
+            sw.toggled.connect(lambda on, n=name, k=fkey: self.set_feature(n, k, on))
+            row.addWidget(sw); fl.addLayout(row)
+        v.addWidget(fc); v.addStretch()
         self.status_widgets.setdefault(name, {})["page"] = (dot, st)
         self.state.setdefault(name, ("idle", STATE_TEXT["idle"]))
         self._apply_status(name)
+
+    def set_feature(self, name, key, on):
+        acc = next((a for a in load_accounts() if a["name"] == name), None)
+        if acc:
+            update_account(name, features={**acc.get("features", {}), key: on})
+
+    def on_report(self):
+        try:
+            QMessageBox.information(self, "Отчёт готов", f"Файл сохранён:\n{farming.make_report()}")
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", f"Не удалось создать отчёт: {e}")
 
     def delete_account(self, name):
         if name in self.workers and self.workers[name].isRunning():

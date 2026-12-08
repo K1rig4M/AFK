@@ -51,7 +51,16 @@ def check_and_update():
             files[mod] = _get(mod + ".py", 15)
         except Exception as e:
             return "error", f"Ошибка скачивания {mod}.py: {e}"
-    os.makedirs(UPDATE_DIR, exist_ok=True)
+    tdir = os.path.join(UPDATE_DIR, "templates")
+    os.makedirs(tdir, exist_ok=True)
+    try:
+        for name in _get("assets/templates/list.txt", 15).split():
+            with urllib.request.urlopen(REPO_URL + "assets/templates/" + name, timeout=15) as r:
+                data = r.read()
+            with open(os.path.join(tdir, name), "wb") as f:
+                f.write(data)
+    except Exception as e:
+        return "error", f"Ошибка скачивания картинок: {e}"
     for mod, content in files.items():
         with open(os.path.join(UPDATE_DIR, mod + ".py"), "w", encoding="utf-8") as f:
             f.write(content)
