@@ -37,6 +37,7 @@ class Bot:
     def __init__(self, serial, log, stop_check, human):
         self.serial, self.log, self.stop_check, self.human = serial, log, stop_check, human
         self.scale, self.img, self.png, self.tpl = 1.0, None, b"", {}
+        self.k, self.locked, self.afk_got, self.errors = 1.0, False, False, 0
 
     def sleep(self, sec):
         end = time.time() + sec * (random.uniform(0.8, 1.5) if self.human else 1)
@@ -54,6 +55,7 @@ class Bot:
             raise RuntimeError("Не удалось снять экран")
         self.scale = img.shape[1] / 860
         self.img = cv2.resize(img, (860, round(img.shape[0] / self.scale)))
+        self.small = cv2.resize(self.img, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
 
     def template(self, name):
         if name not in self.tpl:
@@ -69,17 +71,27 @@ class Bot:
         return self.tpl[name]
 
     def find(self, *names):
-        for name in names:
-            for k in (1.0, 0.95, 1.05, 0.9, 1.1):
-                t = self.template(name)
-                if k != 1.0:
-                    t = cv2.resize(t, None, fx=k, fy=k)
-                _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(self.img, t, cv2.TM_CCOEFF_NORMED))
-                if score >= 0.84:
-                    return x + t.shape[1] // 2, y + t.shape[0] // 2
+        # ищем на уменьшенной копии (быстро); масштаб подбирается один раз
+        for k in ((self.k,) if self.locked else (1.0, 0.95, 1.05, 0.9, 1.1)):
+            for name in names:
+                full = cv2.resize(self.template(name), None, fx=k, fy=k)
+                t = cv2.resize(full, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+                _, rough, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(self.small, t, cv2.TM_CCOEFF_NORMED))
+                if rough < 0.6:
+                    continue
+                # точная проверка только рядом с найденным местом
+                x0, y0 = max(2 * x - 6, 0), max(2 * y - 6, 0)
+                roi = self.img[y0:y0 + full.shape[0] + 12, x0:x0 + full.shape[1] + 12]
+                if roi.shape[0] < full.shape[0] or roi.shape[1] < full.shape[1]:
+                    continue
+                _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(roi, full, cv2.TM_CCOEFF_NORMED))
+                if score >= (0.8 if name.startswith("close") else 0.84):
+                    if score >= 0.93:
+                        self.k, self.locked = k, True
+                    return x0 + x + full.shape[1] // 2, y0 + y + full.shape[0] // 2
         return None
 
-    def tap(self, pos, pause=1.5):
+    def tap(self, pos, pause=0.9):
         x, y = pos
         if self.human:
             if random.random() < 0.05:  # мисклик: чуть мимо, потом как надо
@@ -95,6 +107,7 @@ class Bot:
         bluestacks.shell(self.serial, f"input tap {int(x * self.scale)} {int(y * self.scale)}")
 
     def save_error(self, why):
+        self.errors += 1
         self.log(f"ОШИБКА: {why}")
         try:
             os.makedirs(ERR_DIR, exist_ok=True)
@@ -108,7 +121,9 @@ class Bot:
     def popup(self, afk):
         """Закрывает всплывающее окно, если оно есть."""
         if self.find("afk_title"):
-            self.log("АФК-прибыль получена")
+            if not self.afk_got:
+                self.log("АФК-прибыль получена")
+            self.afk_got = True
             self.tap((430, 450))
         elif p := self.find("take"):
             self.tap(p if afk else (225, 1110))
@@ -127,10 +142,15 @@ class Bot:
                 calm = 0
             elif self.find("server"):
                 self.log("Захожу на сервер")
-                self.tap((430, 1722), 6)
+                p = self.find("server")  # жмём ПОД плашкой сервера
+                self.tap((p[0] - 119 * self.k, p[1] + 141 * self.k), 7)
+            elif self.find("lang"):
+                self.tap((430, int(self.img.shape[0] * 0.897)), 7)
             elif self.find("konoha", "battle"):
                 calm += 1
                 if calm >= 3:
+                    self.log("Жду, пока игра прогрузится")
+                    self.sleep(8)
                     return True
                 self.sleep(2)
             else:
@@ -160,7 +180,8 @@ class Bot:
         self.tap(p, 2.5)
         self.grab()
         if not (p := self.find("take_all")):
-            return self.save_error("почта не открылась")
+            self.save_error("почта не открылась")
+            return "ошибка"
         self.tap(p, 3)
         self.tap((430, 1700))  # закрыть список полученного
         self.grab()
@@ -168,46 +189,63 @@ class Bot:
         self.grab()
         if p := self.find("back"):
             self.tap(p)
-        self.log("Почта забрана")
+        return "забрана"
 
     def afk(self):
-        if not self.go("battle", "boss", True):
-            return
-        self.tap((390, 1470), 2.5)  # сундук над наградами
+        if self.afk_got:
+            return "забрана при входе"
+        if not self.go("battle", "afk_bar", True):
+            return "ошибка"
+        self.tap((390, 1470), 2)  # сундук над наградами
         for _ in range(3):
             self.grab()
             if not self.popup(True):
                 break
+        return "забрана" if self.afk_got else "нечего забирать"
 
     def story(self, afk):
-        if not self.go("battle", "boss", afk):
-            return
+        if not self.go("battle", "afk_bar", afk):
+            return "ошибка"
         fights = fails = idle = 0
         end = time.time() + 1800
         while fights < MAX_FIGHTS and time.time() < end:
             self.grab()
             if p := self.find("fight"):  # раньше popup: у меню отряда тоже есть крестик
-                self.tap(p, 4)
-                fights, fails = fights + 1, 0
+                self.tap(p, 3)
+                fights, fails, idle = fights + 1, 0, 0
                 self.log(f"Бой {fights}")
             elif self.find("in_battle"):
                 idle = 0
-                self.sleep(4)
+                self.sleep(3)
             elif self.popup(afk):
                 continue
-            elif p := self.find("boss"):
-                if fails >= 3:
-                    self.log("Бой больше недоступен")
-                    break
+            elif (p := self.find("boss")) and fails < 2:
                 fails += 1
-                self.tap(p, 3)
+                self.tap(p, 2.5)
+            elif p or self.find("afk_bar"):
+                return f"недоступна (вероятно, нужен уровень), боёв: {fights}"
             else:  # экран наград или что-то незнакомое
                 idle += 1
                 if idle > 8:
                     self.save_error("незнакомый экран в сюжетке")
                     break
-                self.tap((430, 450), 3)
-        self.log(f"Сюжетка закончена, боёв: {fights}")
+                self.tap((430, 450), 2)
+        return f"доступна, боёв: {fights}"
+
+    def snapshot(self, path):
+        """Картинка с ником, силой, валютой и главой."""
+        self.grab()
+        parts = [self.img[60:125, 120:860]]
+        if self.go("battle", "afk_bar", False):
+            ch = self.img[190:250, 540:790]
+            parts.append(cv2.copyMakeBorder(ch, 0, 0, 0, 740 - ch.shape[1], cv2.BORDER_CONSTANT))
+        with open(path, "wb") as out:
+            out.write(cv2.imencode(".png", np.vstack(parts))[1].tobytes())
+
+
+def info_path(name):
+    safe = "".join(ch if ch.isalnum() else "_" for ch in name)
+    return os.path.join(config.BASE_DIR, "info", safe)
 
 
 def farm_account(serial, log=print, stop_check=lambda: False, features=None):
@@ -216,21 +254,45 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
         return
     f = {**FEATURES, **(features or {})}
     bot = Bot(serial, log, stop_check, f["human"])
+    lines, start = [], time.time()
+    path = info_path(f.get("name", "account"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    def run(title, func):
+        t, errors = time.time(), bot.errors
+        try:
+            result = func() or "готово"
+        except Stop:
+            raise
+        except Exception as e:
+            import traceback
+            write_log(traceback.format_exc())
+            bot.save_error(str(e))
+            result = "ошибка"
+        if bot.errors > errors:
+            result += " (есть ошибка, скрин в отчёте)"
+        lines.append(f"{title}: {result} — {int(time.time() - t)} сек")
+        log(lines[-1])
+
     try:
-        if not bot.login(f["afk"]):
-            return
-        if f["afk"]:
-            bot.afk()
-        if f["mail"]:
-            bot.mail(f["afk"])
-        if f["story"]:
-            bot.story(f["afk"])
+        if bot.login(f["afk"]):
+            run("Анализ аккаунта", lambda: bot.snapshot(path + ".png"))
+            if f["afk"]:
+                run("АФК-прибыль", bot.afk)
+            if f["mail"]:
+                run("Почта", lambda: bot.mail(f["afk"]))
+            if f["story"]:
+                run("Сюжетка", lambda: bot.story(f["afk"]))
+        else:
+            lines.append("Вход в игру: не получилось")
     except Stop:
-        log("Остановлено")
+        lines.append("Остановлено")
     except Exception as e:
-        import traceback
-        write_log(traceback.format_exc())
         bot.save_error(str(e))
+        lines.append(f"Ошибка: {e}")
+    lines.append(f"Всего: {int(time.time() - start)} сек, {time.strftime('%d.%m %H:%M')}")
+    with open(path + ".txt", "w", encoding="utf-8") as out:
+        out.write("\n".join(lines))
 
 
 def make_report():
@@ -248,6 +310,10 @@ def make_report():
             full = os.path.join(config.BASE_DIR, name)
             if os.path.isfile(full):
                 z.write(full, name)
+        info = os.path.join(config.BASE_DIR, "info")
+        if os.path.isdir(info):
+            for n in os.listdir(info):
+                z.write(os.path.join(info, n), "info/" + n)
         if os.path.isdir(ERR_DIR):
             for n in os.listdir(ERR_DIR):
                 z.write(os.path.join(ERR_DIR, n), "errors/" + n)

@@ -3,6 +3,8 @@ import os
 import random
 import time
 
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QTabWidget
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QLineEdit, QSpinBox, QComboBox, QCheckBox, QAbstractSpinBox,
@@ -40,6 +42,14 @@ THEMES = {
 }
 OK, ERR, WARN = "#4ADE80", "#F87171", "#FBBF24"
 
+def _mix(color, k, base=(8, 8, 12)):
+    return "#" + "".join(f"{int(b + (int(color[i:i+2], 16) - b) * k):02X}" for i, b in zip((1, 3, 5), base))
+
+
+for _i, (_n, _a, _b) in enumerate([('Океан', '#1D6FD8', '#6CB6FF'), ('Сакура', '#D6457F', '#FF9EC4'), ('Лайм', '#65A30D', '#BEF264'), ('Мята', '#0D9488', '#5EEAD4'), ('Лава', '#EA580C', '#FDBA74'), ('Индиго', '#4F46E5', '#A5B4FC'), ('Фуксия', '#C026D3', '#F0ABFC'), ('Лёд', '#0284C7', '#BAE6FD'), ('Янтарь', '#B45309', '#FCD34D'), ('Токсик', '#16A34A', '#D9F99D'), ('Вино', '#9F1239', '#FDA4AF'), ('Полночь', '#1E40AF', '#93C5FD'), ('Медь', '#9A3412', '#FB923C'), ('Аврора', '#0F766E', '#C4B5FD'), ('Киберпанк', '#DB2777', '#22D3EE'), ('Чакра', '#2563EB', '#34D399'), ('Шаринган', '#991B1B', '#EF4444')]):
+    THEMES[f"x{_i}"] = dict(name=_n, bg=_mix(_a, .04), surface=_mix(_a, .09), surface2=_mix(_a, .15), border=_mix(_a, .28),
+                            accent=_a, accent2=_b, text="#F3F4F8", muted=_mix(_b, .55), on_accent="#FFFFFF")
+
 SETTINGS_FILE = os.path.join(config.BASE_DIR, "settings.json")
 
 
@@ -68,6 +78,15 @@ def get_colors():
 
 
 def build_qss(c):
+    return _base_qss(c) + f"""
+    QTabWidget::pane {{ border: none; }}
+    QTabBar::tab {{ background: {c['surface']}; padding: 9px 20px; margin-right: 6px; border-radius: 9px; }}
+    QTabBar::tab:selected {{ background: {c['accent']}; color: {c['on_accent']}; }}
+    QComboBox, QComboBox QAbstractItemView {{ background: {c['surface2']}; border: 1px solid {c['border']}; padding: 6px; }}
+    """
+
+
+def _base_qss(c):
     grad = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {c['accent']}, stop:1 {c['accent2']})"
     return f"""
     * {{ font-family: "Segoe UI", "Inter", "Ubuntu", sans-serif; font-size: 13px; color: {c['text']}; }}
@@ -387,7 +406,7 @@ class BotWorker(QThread):
             if ok:
                 log(msg)
                 farming.farm_account(serial, log=log, stop_check=lambda: self._stop,
-                                     features=self.acc.get("features"))
+                                     features={**self.acc.get("features", {}), "name": self.acc["name"]})
             self.finished_signal.emit(name, ok, msg)
         except Exception as e:
             self.finished_signal.emit(name, False, f"Сбой: {e}")
@@ -564,18 +583,18 @@ class MainWindow(QMainWindow):
     # ─── настройки ───
     def _build_settings(self):
         v = self._scroll_page("settings")
-        v.addWidget(label("ТЕМА ОФОРМЛЕНИЯ", "section"))
+        tabs = QTabWidget(); v.addWidget(tabs)
+        def tab(title):
+            w = QWidget(); w.setObjectName("page"); lay = QVBoxLayout(w); tabs.addTab(w, title); return lay
+        themes, fx, about = tab("Темы"), tab("Эффекты"), tab("О программе")
         self.theme_cards = []
         for key in THEMES:
             tc = ThemeCard(key); tc.clicked.connect(self.set_theme); self.theme_cards.append(tc)
-        v.addWidget(ThemeGrid(self.theme_cards))
-
-        v.addWidget(label("ЭФФЕКТЫ", "section"))
-        c = card(); cl = QVBoxLayout(c); cl.setContentsMargins(20, 16, 20, 16)
+        themes.addWidget(ThemeGrid(self.theme_cards)); themes.addStretch()
         cb = QCheckBox("Летающие частицы на фоне"); cb.setChecked(SETTINGS.get("particles", True))
-        cb.toggled.connect(self.set_particles); cl.addWidget(cb)
-        cl.addWidget(label("Если ПК слабый и параллельно работает несколько окон BlueStacks — лучше выключить.", "muted", True))
-        v.addWidget(c); v.addStretch()
+        cb.toggled.connect(self.set_particles); fx.addWidget(cb)
+        fx.addWidget(label("На слабом ПК с несколькими окнами лучше выключить.", "muted", True)); fx.addStretch()
+        about.addWidget(label("Отчёт об ошибках — кнопка справа сверху.", "muted", True)); about.addStretch()
 
     def set_theme(self, key):
         global CURRENT_THEME
@@ -624,10 +643,30 @@ class MainWindow(QMainWindow):
             sw = Switch(); sw.setChecked(saved[fkey])
             sw.toggled.connect(lambda on, n=name, k=fkey: self.set_feature(n, k, on))
             row.addWidget(sw); fl.addLayout(row)
-        v.addWidget(fc); v.addStretch()
+        v.addWidget(fc)
+        v.addWidget(label("ОКНО BLUESTACKS ДЛЯ ЭТОГО АККАУНТА", "section"))
+        combo = QComboBox()
+        for d in bluestacks.list_instances():
+            combo.addItem(f"{d['display']}  ·  {d['name']}", d["name"])
+        combo.setCurrentIndex(combo.findData(acc["instance"]))
+        combo.activated.connect(lambda i, n=name, c=combo: update_account(n, instance=c.itemData(i), port=0))
+        v.addWidget(combo)
+        v.addWidget(label("АНАЛИЗ АККАУНТА И ПОСЛЕДНИЙ ЗАПУСК", "section"))
+        pic, txt = QLabel(), label("Появится после запуска.", "muted", True)
+        v.addWidget(pic); v.addWidget(txt); v.addStretch()
+        self.info_widgets = getattr(self, "info_widgets", {}); self.info_widgets[name] = (pic, txt)
+        self.show_info(name)
         self.status_widgets.setdefault(name, {})["page"] = (dot, st)
         self.state.setdefault(name, ("idle", STATE_TEXT["idle"]))
         self._apply_status(name)
+
+    def show_info(self, name):
+        if name not in getattr(self, "info_widgets", {}): return
+        pic, txt = self.info_widgets[name]; path = farming.info_path(name)
+        if os.path.isfile(path + ".png"):
+            pic.setPixmap(QPixmap(path + ".png").scaledToWidth(520, Qt.SmoothTransformation))
+        if os.path.isfile(path + ".txt"):
+            with open(path + ".txt", encoding="utf-8") as fh: txt.setText(fh.read())
 
     def set_feature(self, name, key, on):
         acc = next((a for a in load_accounts() if a["name"] == name), None)
@@ -711,6 +750,7 @@ class MainWindow(QMainWindow):
         for acc in accs: self.start_account(acc["name"])
 
     def on_bot_finished(self, name, success, msg):
+        self.show_info(name)
         self.log(f"[{name}] {'УСПЕХ' if success else 'ОШИБКА'}: {msg}")
         self._set_status(name, "ok" if success else "err", msg)
         QTimer.singleShot(50, lambda: (self._update_start_btn(), self._update_stats()))

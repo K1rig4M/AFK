@@ -12,3 +12,5 @@ back.png
 boss.png
 fight.png
 in_battle.png
+lang.png
+afk_bar.png
