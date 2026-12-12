@@ -242,7 +242,7 @@ def launch_game(serial, log=print, game="shadowspeak"):
         while time.time() - start < GAME_START_TIMEOUT / 2:
             if game_pid(serial, pkg):
                 return True, "Игра запущена"
-            time.sleep(2)
+            time.sleep(0.5)
         log("Игра не стартовала, повтор...")
     return False, "Игра не запустилась"
 
@@ -261,7 +261,7 @@ def start_account(instance_name: str, fallback_port: int = 0,
         return False, (f"Устройство не загрузилось за {BOOT_TIMEOUT} с. "
                        "Проверь, что в настройках этого окна включён ADB."), None
     log(f"Подключено: {serial}")
-    time.sleep(3)  # даём App Center дорисоваться, иначе HOME иногда съедается
+    time.sleep(1)  # даём App Center дорисоваться, иначе HOME иногда съедается
     ok, msg = launch_game(serial, log, game)
     return ok, msg, serial
 

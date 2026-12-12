@@ -39,9 +39,10 @@ class Bot:
         self.serial, self.log, self.stop_check, self.human = serial, log, stop_check, human
         self.scale, self.img, self.png, self.tpl = 1.0, None, b"", {}
         self.k, self.locked, self.afk_got, self.errors = 1.0, False, False, 0
+        self.collect, self.path = False, None
 
     def sleep(self, sec):
-        end = time.time() + sec * (random.uniform(0.8, 1.5) if self.human else 1)
+        end = time.time() + sec * (random.uniform(0.8, 1.2) if self.human else 1)
         while time.time() < end:
             if self.stop_check():
                 raise Stop
@@ -92,7 +93,7 @@ class Bot:
                     return x0 + x + full.shape[1] // 2, y0 + y + full.shape[0] // 2
         return None
 
-    def tap(self, pos, pause=0.9, exact=False):
+    def tap(self, pos, pause=0.5, exact=False):
         x, y = pos
         if self.human:
             if not exact and random.random() < 0.05:  # мисклик: чуть мимо, потом как надо
@@ -119,17 +120,30 @@ class Bot:
         except OSError:
             pass
 
-    def popup(self, afk):
+    def bright(self, name, p):
+        """Кнопка не затемнена окном поверх неё."""
+        t = self.template(name)
+        h, w = int(t.shape[0] * self.k), int(t.shape[1] * self.k)
+        x, y = int(p[0] - w / 2), int(p[1] - h / 2)
+        roi = self.img[max(y, 0):y + h, max(x, 0):x + w]
+        return roi.size > 0 and roi.mean() > 0.75 * t.mean()
+
+    def popup(self, afk=False):
         """Закрывает всплывающее окно, если оно есть."""
         if self.find("afk_title"):
             if not self.afk_got:
                 self.log("АФК-прибыль получена")
             self.afk_got = True
+            try:  # уровень героя с окна АФК
+                with open(self.path + "_lvl.png", "wb") as out:
+                    out.write(cv2.imencode(".png", self.img[740:830, 160:720])[1].tobytes())
+            except Exception:
+                pass
             self.tap((430, int(self.img.shape[0] * 0.23)))
         elif p := self.find("confirm"):
             self.tap(p, 3)
         elif p := self.find("take"):
-            self.tap(p if afk else (p[0] - 407, p[1]))
+            self.tap(p if self.collect else (p[0] - 407, p[1]))  # при входе отказываемся
         elif p := self.find("close1", "close2", "close3"):
             self.log("Закрываю окно")
             self.tap(p)
@@ -137,28 +151,41 @@ class Bot:
             return False
         return True
 
-    def login(self, afk):
-        end, calm = time.time() + 240, 0
+    def login(self, afk=False):
+        end, calm, unknown, tries, seen = time.time() + 240, 0, 0, 0, ""
+
+        def say(s):
+            nonlocal seen
+            if s != seen:
+                seen = s
+                self.log(f"Вижу: {s}")
+
         while time.time() < end:
             self.grab()
-            if self.popup(afk):
+            p = self.find("server")
+            if p and self.bright("server", p):  # плашка сервера не под окном
+                say("экран входа")
+                tries += 1
+                if tries % 2:
+                    self.tap((p[0] - 119 * self.k, p[1] + 141 * self.k), 2.5, exact=True)
+                else:
+                    self.tap((430, int(self.img.shape[0] * 0.897)), 2.5, exact=True)
                 calm = 0
-            elif self.find("server"):
-                self.log("Захожу на сервер")
-                p = self.find("server")  # жмём ПОД плашкой сервера
-                self.tap((p[0] - 119 * self.k, p[1] + 141 * self.k), 7)
-            elif self.find("lang"):
-                self.tap((430, int(self.img.shape[0] * 0.897)), 7)
+            elif self.popup():
+                say("окно, закрываю")
+                calm = 0
             elif self.find("konoha", "battle"):
+                say("главный экран")
                 calm += 1
-                if calm >= 3:
-                    self.log("Жду, пока игра прогрузится")
-                    self.sleep(8)
+                if calm >= 2:
                     return True
-                self.sleep(2)
+                self.sleep(0.5)
             else:
-                calm = 0
-                self.sleep(3)
+                say("незнакомый экран")
+                calm, unknown = 0, unknown + 1
+                if unknown % 3 == 0:
+                    self.tap((430, int(self.img.shape[0] * 0.897)), 2, exact=True)
+                self.sleep(1.5)
         self.save_error("не дождался главного экрана игры")
         return False
 
@@ -171,7 +198,7 @@ class Bot:
             if p := self.find(marker):
                 return p
             if p := self.find("back") or self.find(tab):
-                self.tap(p, 2.5)
+                self.tap(p, 1.2)
             else:
                 self.sleep(2)
         self.save_error(f"не нашёл на экране: {marker}")
@@ -180,12 +207,17 @@ class Bot:
     def mail(self, afk):
         if not (p := self.go("konoha", "mail", afk)):
             return
-        self.tap(p, 2.5)
-        self.grab()
-        if not (p := self.find("take_all")):
+        self.tap(p, 0.5)
+        p = None
+        for _ in range(6):
+            self.grab()
+            if p := self.find("take_all"):
+                break
+            self.sleep(0.4)
+        if not p:
             self.save_error("почта не открылась")
             return "ошибка"
-        self.tap((p[0], p[1] - 22), 3, exact=True)
+        self.tap((p[0], p[1] - 22), 1.5, exact=True)
         self.tap((430, int(self.img.shape[0] * 0.12)))  # закрыть список полученного
         self.grab()
         self.popup(afk)
@@ -195,15 +227,18 @@ class Bot:
         return "забрана"
 
     def afk(self):
-        if self.afk_got:
-            return "забрана при входе"
-        if not (p := self.go("battle", "afk_bar", True)):
+        """АФК-прибыль: только через сундук на вкладке «Битва»."""
+        if not (p := self.go("battle", "afk_bar", False)):
             return "ошибка"
-        self.tap((p[0] + 296, p[1] - 160), 2)  # сундук над наградами
-        for _ in range(3):
-            self.grab()
-            if not self.popup(True):
-                break
+        self.collect = True
+        try:
+            self.tap((p[0] + 296, p[1] - 160), 1.2)
+            for _ in range(4):
+                self.grab()
+                if not self.popup():
+                    break
+        finally:
+            self.collect = False
         return "забрана" if self.afk_got else "нечего забирать"
 
     def story(self, afk):
@@ -300,6 +335,7 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
     bot = Bot(serial, log, stop_check, f["human"])
     lines, start = [], time.time()
     path = info_path(f.get("name", "account"))
+    bot.path = path
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     def run(title, func):
@@ -319,7 +355,7 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
         log(lines[-1])
 
     try:
-        if bot.login(f["afk"]):
+        if bot.login():
             run("Анализ аккаунта", lambda: bot.snapshot(path + ".png"))
             if f["afk"]:
                 run("АФК-прибыль", bot.afk)

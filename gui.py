@@ -4,7 +4,8 @@ import random
 import time
 
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QTabWidget
+from PySide6.QtWidgets import QTabWidget, QColorDialog, QFileDialog, QLineEdit
+import re
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QLineEdit, QSpinBox, QComboBox, QCheckBox, QAbstractSpinBox,
@@ -70,6 +71,22 @@ def save_settings(s):
 
 
 SETTINGS = load_settings()
+
+
+def _blend(a, b, t):
+    return "#" + "".join(f"{int(int(a[i:i+2], 16) * (1 - t) + int(b[i:i+2], 16) * t):02X}" for i in (1, 3, 5))
+
+
+def make_theme(name, accent, accent2, base):
+    return dict(name=name, bg=base, surface=_blend(base, accent, .08), surface2=_blend(base, accent, .14),
+                border=_blend(base, accent, .3), accent=accent, accent2=accent2, text="#F3F4F8",
+                muted=_blend(accent2, base, .45), on_accent="#FFFFFF")
+
+
+for _i, (_n, _a, _b) in enumerate([('Акацуки', '#C81E1E', '#FCA5A5'), ('Хокаге', '#F97316', '#FED7AA'), ('Сусаноо', '#3B82F6', '#BFDBFE'), ('Куноичи', '#EC4899', '#FBCFE8'), ('Анбу', '#64748B', '#CBD5E1'), ('Лес', '#15803D', '#86EFAC'), ('Бордо', '#7F1D1D', '#FECACA'), ('Сумерки', '#6D28D9', '#DDD6FE'), ('Мох', '#4D7C0F', '#D9F99D'), ('Пустыня', '#A16207', '#FDE68A'), ('Неон', '#06B6D4', '#F0ABFC'), ('Закат', '#E11D48', '#FDBA74'), ('Рассвет', '#F59E0B', '#FDA4AF'), ('Графит', '#52525B', '#D4D4D8'), ('Изумруд', '#059669', '#6EE7B7'), ('Сапфир', '#1D4ED8', '#7DD3FC'), ('Золото', '#CA8A04', '#FEF08A'), ('Лаванда', '#9333EA', '#E9D5FF'), ('Кофе', '#78350F', '#FDBA74'), ('Космос', '#312E81', '#A78BFA')]):
+    THEMES[f"y{_i}"] = make_theme(_n, _a, _b, _blend("#08080C", _a, .05))
+CUSTOM = {"name": "Своя тема", "accent": "#8B5CF6", "accent2": "#C4B5FD", "base": "#0B0B12", **SETTINGS.get("custom_theme", {})}
+THEMES["custom"] = make_theme(**CUSTOM)
 CURRENT_THEME = SETTINGS.get("theme", "violet") if SETTINGS.get("theme") in THEMES else "violet"
 
 
@@ -497,6 +514,7 @@ class MainWindow(QMainWindow):
 
     def log(self, msg):
         farming.write_log(msg)
+        if "Анализ аккаунта" in msg and msg.startswith("["): self.show_info(msg[1:msg.index("]")])
         ts = time.strftime("%H:%M:%S"); self.log_lines.append((ts, msg))
         self.log_lines = self.log_lines[-500:]
         self.console.append(self._log_html(ts, msg))
@@ -586,7 +604,17 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget(); v.addWidget(tabs)
         def tab(title):
             w = QWidget(); w.setObjectName("page"); lay = QVBoxLayout(w); tabs.addTab(w, title); return lay
-        themes, fx, about = tab("Темы"), tab("Эффекты"), tab("О программе")
+        themes, fx, mine, about = tab("Темы"), tab("Эффекты"), tab("Своя тема"), tab("О программе")
+        self.ct = dict(CUSTOM); self.ct_btns = {}
+        self.ct_name = QLineEdit(self.ct["name"]); mine.addWidget(self.ct_name)
+        for key, title in (("accent", "Основной цвет"), ("accent2", "Дополнительный цвет"), ("base", "Фон")):
+            b = button(title, "ghost"); b.clicked.connect(lambda checked=False, k=key: self.pick_color(k))
+            self.ct_btns[key] = b; mine.addWidget(b)
+        self.paint_ct_buttons()
+        for title, fn in (("Применить тему", self.apply_custom), ("Сохранить тему в файл…", self.save_theme_file),
+                          ("Загрузить тему из файла…", self.load_theme_file)):
+            b = button(title); b.clicked.connect(fn); mine.addWidget(b)
+        mine.addStretch()
         self.theme_cards = []
         for key in THEMES:
             tc = ThemeCard(key); tc.clicked.connect(self.set_theme); self.theme_cards.append(tc)
@@ -595,6 +623,40 @@ class MainWindow(QMainWindow):
         cb.toggled.connect(self.set_particles); fx.addWidget(cb)
         fx.addWidget(label("На слабом ПК с несколькими окнами лучше выключить.", "muted", True)); fx.addStretch()
         about.addWidget(label("Отчёт об ошибках — кнопка справа сверху.", "muted", True)); about.addStretch()
+
+    def paint_ct_buttons(self):
+        for k, b in self.ct_btns.items():
+            c = self.ct[k]; lum = int(c[1:3], 16) * .3 + int(c[3:5], 16) * .6 + int(c[5:7], 16) * .1
+            b.setStyleSheet(f"background:{c}; color:{'#000' if lum > 140 else '#FFF'}; border:1px solid #888;")
+
+    def pick_color(self, key):
+        c = QColorDialog.getColor(QColor(self.ct[key]), self)
+        if c.isValid():
+            self.ct[key] = c.name().upper(); self.paint_ct_buttons()
+
+    def apply_custom(self):
+        global CURRENT_THEME
+        self.ct["name"] = self.ct_name.text().strip() or "Своя тема"
+        SETTINGS["custom_theme"] = dict(self.ct); save_settings(SETTINGS)
+        THEMES["custom"] = make_theme(**self.ct); CURRENT_THEME = ""
+        self.set_theme("custom")
+
+    def save_theme_file(self):
+        self.ct["name"] = self.ct_name.text().strip() or "Своя тема"
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить тему", "theme.json", "JSON (*.json)")
+        if path:
+            with open(path, "w", encoding="utf-8") as fh: json.dump(self.ct, fh, ensure_ascii=False, indent=1)
+
+    def load_theme_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Загрузить тему", "", "JSON (*.json)")
+        if not path: return
+        try:
+            with open(path, encoding="utf-8") as fh: d = json.load(fh)
+            assert all(re.fullmatch(r"#[0-9A-Fa-f]{6}", str(d[k])) for k in ("accent", "accent2", "base"))
+        except Exception:
+            return QMessageBox.warning(self, "Ошибка", "Это не файл темы.")
+        self.ct = {"name": str(d.get("name", "Своя тема")), **{k: str(d[k]).upper() for k in ("accent", "accent2", "base")}}
+        self.ct_name.setText(self.ct["name"]); self.paint_ct_buttons(); self.apply_custom()
 
     def set_theme(self, key):
         global CURRENT_THEME
@@ -634,52 +696,87 @@ class MainWindow(QMainWindow):
         sb = button("■   Стоп"); sb.clicked.connect(lambda checked=False, n=name: n in self.workers and self.workers[n].stop())
         bl.addWidget(rb); bl.addWidget(sb); bl.addStretch(); bl.addWidget(db); cl.addSpacing(6); cl.addLayout(bl)
         v.addWidget(c)
-        v.addWidget(label("ФУНКЦИИ", "section"))
+        self.feat_ui = getattr(self, "feat_ui", {}); self.feat_ui[name] = {}
+        at = QTabWidget(); v.addWidget(at); pg = QWidget(); v1 = QVBoxLayout(pg); v1.setContentsMargins(0, 12, 0, 0)
+        at.addTab(pg, "Функции"); v.addStretch()
+        self.acc_tabs = getattr(self, "acc_tabs", {}); self.acc_tabs[name] = at
+        v1.addWidget(label("ФУНКЦИИ", "section"))
         fc = card(); fl = QVBoxLayout(fc); fl.setContentsMargins(24, 18, 24, 18); fl.setSpacing(14)
         saved = {**farming.FEATURES, **acc.get("features", {})}
         for fkey, title in [("afk", "Забирать АФК-прибыль"), ("mail", "Забирать почту"),
                             ("story", "Авто-сюжетка"), ("guild", "Вклад в гильдию"), ("human", "Вести себя как человек (паузы, мисклики)")]:
             row = QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
-            sw = Switch(); sw.setChecked(saved[fkey])
+            sw = Switch(); sw.setChecked(saved[fkey]); self.feat_ui[name][fkey] = sw
             sw.toggled.connect(lambda on, n=name, k=fkey: self.set_feature(n, k, on))
             row.addWidget(sw); fl.addLayout(row)
-        lv = QComboBox()
+        lv = QComboBox(); self.feat_ui[name]["guild_level"] = lv
         for val, title in [("low", "Низкий — серебро"), ("mid", "Средний — 100 золота"), ("high", "Высокий — 300 золота")]:
             lv.addItem(title, val)
         lv.setCurrentIndex(lv.findData(saved["guild_level"]))
         lv.activated.connect(lambda i, n=name, c=lv: self.set_feature(n, "guild_level", c.itemData(i)))
         row = QHBoxLayout(); row.addWidget(label("Размер вклада")); row.addStretch(); row.addWidget(lv); fl.addLayout(row)
-        v.addWidget(fc)
-        v.addWidget(label("ИГРА", "section"))
-        gc = QComboBox()
+        v1.addWidget(fc)
+        v1.addWidget(label("ИГРА", "section"))
+        gc = QComboBox(); self.feat_ui[name]["game"] = gc
         for key, (title, _pkg) in bluestacks.GAMES.items():
             gc.addItem(title, key)
         gc.setCurrentIndex(max(gc.findData(acc.get("game", "shadowspeak")), 0))
         gc.activated.connect(lambda i, n=name, c=gc: update_account(n, game=c.itemData(i)))
-        v.addWidget(gc)
-        v.addWidget(label("ОКНО BLUESTACKS ДЛЯ ЭТОГО АККАУНТА", "section"))
+        v1.addWidget(gc)
+        v1.addWidget(label("ОКНО BLUESTACKS ДЛЯ ЭТОГО АККАУНТА", "section"))
         combo = QComboBox()
         for d in bluestacks.list_instances():
             combo.addItem(f"{d['display']}  ·  {d['name']}", d["name"])
         combo.setCurrentIndex(combo.findData(acc["instance"]))
         combo.activated.connect(lambda i, n=name, c=combo: update_account(n, instance=c.itemData(i), port=0))
-        v.addWidget(combo)
-        v.addWidget(label("АНАЛИЗ АККАУНТА И ПОСЛЕДНИЙ ЗАПУСК", "section"))
-        pic, txt = QLabel(), label("Появится после запуска.", "muted", True)
-        v.addWidget(pic); v.addWidget(txt); v.addStretch()
-        self.info_widgets = getattr(self, "info_widgets", {}); self.info_widgets[name] = (pic, txt)
+        v1.addWidget(combo)
+        cr = QHBoxLayout()
+        for title, fn in (("Сохранить конфиг…", self.save_config), ("Загрузить конфиг…", self.load_config)):
+            b = button(title, "ghost"); b.clicked.connect(lambda checked=False, n=name, fn=fn: fn(n)); cr.addWidget(b)
+        cr.addStretch(); v1.addLayout(cr); v1.addStretch()
         self.show_info(name)
         self.status_widgets.setdefault(name, {})["page"] = (dot, st)
         self.state.setdefault(name, ("idle", STATE_TEXT["idle"]))
         self._apply_status(name)
 
     def show_info(self, name):
-        if name not in getattr(self, "info_widgets", {}): return
-        pic, txt = self.info_widgets[name]; path = farming.info_path(name)
-        if os.path.isfile(path + ".png"):
-            pic.setPixmap(QPixmap(path + ".png").scaledToWidth(520, Qt.SmoothTransformation))
+        at, path = getattr(self, "acc_tabs", {}).get(name), farming.info_path(name)
+        if not at or not os.path.isfile(path + ".png"): return
+        self.info_pages = getattr(self, "info_pages", {})
+        if name not in self.info_pages:
+            pg = QWidget(); lay = QVBoxLayout(pg); lay.setContentsMargins(0, 12, 0, 0)
+            w = (QLabel(), QLabel(), label("", "muted", True))
+            for x in w: lay.addWidget(x)
+            lay.addStretch(); at.addTab(pg, "Информация"); self.info_pages[name] = w
+        for lbl, suffix in zip(self.info_pages[name][:2], (".png", "_lvl.png")):
+            if os.path.isfile(path + suffix):
+                lbl.setPixmap(QPixmap(path + suffix).scaledToWidth(520, Qt.SmoothTransformation))
         if os.path.isfile(path + ".txt"):
-            with open(path + ".txt", encoding="utf-8") as fh: txt.setText(fh.read())
+            with open(path + ".txt", encoding="utf-8") as fh: self.info_pages[name][2].setText(fh.read())
+
+    def save_config(self, name):
+        acc = next(a for a in load_accounts() if a["name"] == name)
+        data = {"features": {**farming.FEATURES, **acc.get("features", {})}, "game": acc.get("game", "shadowspeak")}
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить конфиг", "config.json", "JSON (*.json)")
+        if path:
+            with open(path, "w", encoding="utf-8") as fh: json.dump(data, fh, ensure_ascii=False, indent=1)
+
+    def load_config(self, name):
+        path, _ = QFileDialog.getOpenFileName(self, "Загрузить конфиг", "", "JSON (*.json)")
+        if not path: return
+        try:
+            with open(path, encoding="utf-8") as fh: data = json.load(fh)
+            feats = data["features"]
+        except Exception:
+            return QMessageBox.warning(self, "Ошибка", "Это не файл конфига.")
+        ui = self.feat_ui.get(name, {})
+        for key, val in feats.items():
+            w = ui.get(key)
+            if isinstance(w, QCheckBox): w.setChecked(bool(val))
+            elif w is not None and w.findData(val) >= 0:
+                w.setCurrentIndex(w.findData(val)); self.set_feature(name, key, val)
+        if "game" in ui and ui["game"].findData(data.get("game")) >= 0:
+            ui["game"].setCurrentIndex(ui["game"].findData(data["game"])); update_account(name, game=data["game"])
 
     def set_feature(self, name, key, on):
         acc = next((a for a in load_accounts() if a["name"] == name), None)
