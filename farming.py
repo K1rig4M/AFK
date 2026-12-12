@@ -1,4 +1,4 @@
-import os, random, subprocess, time
+import base64, zlib, os, random, subprocess, time
 import config, bluestacks
 
 try:
@@ -12,6 +12,8 @@ LOG_FILE = os.path.join(config.BASE_DIR, "app.log")
 FEATURES = {"afk": True, "mail": True, "story": False, "human": True,
             "guild": False, "guild_level": "low"}
 MAX_FIGHTS = 20
+# буквы слова «Вперед», 96x24 точки
+FORWARD_WORD = "eNptzzEOwjAMBVBLDGWInI4MloPEJTxYEXfhAh0zpNCjcZQegdFDBKS0akHCkq2nP32/DNYpZbPFL/Nft0Yh7ExKY+FpysFTX1zmnBJ753IkctoXQkJlqU6xCgWzVk+pW+zJKwgm2Gu3+rBYMVcbs2dQiiBqkb0fVCOkqxFhM6ogPG5nAAegtdp4mitOvl9m57rDcTO0s7vtuR/L574BdVcwxw=="
 
 
 def write_log(msg):
@@ -146,6 +148,33 @@ class Bot:
         roi = self.img[max(y, 0):y + h, max(x, 0):x + w]
         return roi.size > 0 and roi.mean() > 0.75 * t.mean()
 
+    def forward(self):
+        """Жёлтая кнопка «Вперед» в сюжетном окне."""
+        ref = np.unpackbits(np.frombuffer(zlib.decompress(base64.b64decode(FORWARD_WORD)), np.uint8))
+        ref = cv2.GaussianBlur(ref.reshape(24, 96).astype(np.float32) * 255, (0, 0), 1)
+        hsv = cv2.cvtColor(self.img, cv2.COLOR_BGR2HSV)
+        yellow = cv2.inRange(hsv, (8, 110, 110), (35, 255, 255))
+        yellow = cv2.morphologyEx(yellow, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        for c in cv2.findContours(yellow, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
+            x, y, w, h = cv2.boundingRect(c)
+            if not (140 <= w <= 270 and 45 <= h <= 110 and abs(x + w / 2 - 430) < 70):
+                continue
+            # берём только белые буквы и приводим слово к одному размеру
+            part = hsv[y + h // 8:y + h - h // 8, x + w // 12:x + w - w // 12]
+            white = ((part[..., 1] < 140) & (part[..., 2] > 150)).astype(np.uint8)
+            _, lab, st, _ = cv2.connectedComponentsWithStats(white)
+            ids = [i for i in range(1, len(st)) if st[i][cv2.CC_STAT_HEIGHT] >= h * 0.15]
+            if not ids:
+                continue
+            word = np.isin(lab, ids).astype(np.uint8) * 255
+            wx, wy, ww, wh = cv2.boundingRect(cv2.findNonZero(word))
+            word = cv2.resize(word[wy:wy + wh, wx:wx + ww], (96, 24), interpolation=cv2.INTER_AREA)
+            word = cv2.GaussianBlur(word.astype(np.float32), (0, 0), 1)
+            word = cv2.copyMakeBorder(word, 3, 3, 3, 3, cv2.BORDER_CONSTANT)
+            if cv2.matchTemplate(word, ref, cv2.TM_CCOEFF_NORMED).max() > 0.68:
+                return x + w // 2, y + h // 2
+        return None
+
     def popup(self, afk=False):
         """Закрывает всплывающее окно, если оно есть."""
         if self.find("afk_title"):
@@ -162,6 +191,9 @@ class Bot:
             self.tap(p, 3)
         elif p := self.find("take"):
             self.tap(p if self.collect else (p[0] - 407, p[1]))  # при входе отказываемся
+        elif p := self.forward():
+            self.log("Жму «Вперед»")
+            self.tap(p, 3, exact=True)
         elif p := self.find("close1", "close2", "close3"):
             self.log("Закрываю окно")
             self.tap(p)
@@ -273,6 +305,10 @@ class Bot:
                 fails = idle = 0
             elif fights >= MAX_FIGHTS:
                 break
+            elif p := self.forward():
+                self.log("Жму «Вперед»")
+                self.tap(p, 3, exact=True)
+                fails = idle = miss = 0
             elif p := self.find("fight"):  # раньше popup: у меню отряда тоже есть крестик
                 self.tap(p, 3)
                 fights, fails, idle = fights + 1, 0, 0
