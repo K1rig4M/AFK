@@ -402,7 +402,7 @@ class BotWorker(QThread):
         try:
             ok, msg, serial = bluestacks.start_account(
                 self.acc.get("instance", ""), self.acc.get("port", 0),
-                log=log, stop_check=lambda: self._stop)
+                log=log, stop_check=lambda: self._stop, game=self.acc.get("game", "shadowspeak"))
             if ok:
                 log(msg)
                 farming.farm_account(serial, log=log, stop_check=lambda: self._stop,
@@ -650,6 +650,13 @@ class MainWindow(QMainWindow):
         lv.activated.connect(lambda i, n=name, c=lv: self.set_feature(n, "guild_level", c.itemData(i)))
         row = QHBoxLayout(); row.addWidget(label("Размер вклада")); row.addStretch(); row.addWidget(lv); fl.addLayout(row)
         v.addWidget(fc)
+        v.addWidget(label("ИГРА", "section"))
+        gc = QComboBox()
+        for key, (title, _pkg) in bluestacks.GAMES.items():
+            gc.addItem(title, key)
+        gc.setCurrentIndex(max(gc.findData(acc.get("game", "shadowspeak")), 0))
+        gc.activated.connect(lambda i, n=name, c=gc: update_account(n, game=c.itemData(i)))
+        v.addWidget(gc)
         v.addWidget(label("ОКНО BLUESTACKS ДЛЯ ЭТОГО АККАУНТА", "section"))
         combo = QComboBox()
         for d in bluestacks.list_instances():

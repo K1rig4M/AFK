@@ -207,24 +207,40 @@ def go_home(serial, log=print):
     return False
 
 
-def game_pid(serial):
-    ok, out = shell(serial, f"pidof {GAME_PACKAGE}", timeout=5)
+# игра -> (название, часть имени пакета; точное имя ищется среди установленных)
+GAMES = {"shadowspeak": ("Тени Пика", GAME_PACKAGE),
+         "rushofshadows": ("Rush of Shadows", "rushofshadows")}
+
+
+def resolve_package(serial, game):
+    key = GAMES.get(game, GAMES["shadowspeak"])[1]
+    ok, out = shell(serial, "pm list packages", timeout=20)
+    for line in out.splitlines():
+        name = line.strip().removeprefix("package:")
+        if key in name:
+            return name
+    return key
+
+
+def game_pid(serial, pkg=GAME_PACKAGE):
+    ok, out = shell(serial, f"pidof {pkg}", timeout=5)
     pids = out.split()
     return pids[0] if pids and pids[0].isdigit() else None
 
 
-def launch_game(serial, log=print):
-    if game_pid(serial):
+def launch_game(serial, log=print, game="shadowspeak"):
+    pkg = resolve_package(serial, game)
+    log(f"Игра: {GAMES.get(game, GAMES['shadowspeak'])[0]} ({pkg})")
+    if game_pid(serial, pkg):
         return True, "Игра уже запущена"
     go_home(serial, log)
     for attempt in range(2):
-        ok, out = shell(serial, f"monkey -p {GAME_PACKAGE} "
-                                f"-c android.intent.category.LAUNCHER 1", timeout=20)
+        ok, out = shell(serial, f"monkey -p {pkg} -c android.intent.category.LAUNCHER 1", timeout=20)
         if "No activities found" in out:
-            return False, f"Игра {GAME_PACKAGE} не установлена в этом окне"
+            return False, f"Игра {pkg} не установлена в этом окне"
         start = time.time()
         while time.time() - start < GAME_START_TIMEOUT / 2:
-            if game_pid(serial):
+            if game_pid(serial, pkg):
                 return True, "Игра запущена"
             time.sleep(2)
         log("Игра не стартовала, повтор...")
@@ -232,7 +248,7 @@ def launch_game(serial, log=print):
 
 
 def start_account(instance_name: str, fallback_port: int = 0,
-                  log=print, stop_check=lambda: False):
+                  log=print, stop_check=lambda: False, game="shadowspeak"):
     """Полный цикл для одного аккаунта. Возвращает (ok, msg, serial)."""
     ok, msg, internal = launch_bluestacks(instance_name, log)
     log(msg)
@@ -246,7 +262,7 @@ def start_account(instance_name: str, fallback_port: int = 0,
                        "Проверь, что в настройках этого окна включён ADB."), None
     log(f"Подключено: {serial}")
     time.sleep(3)  # даём App Center дорисоваться, иначе HOME иногда съедается
-    ok, msg = launch_game(serial, log)
+    ok, msg = launch_game(serial, log, game)
     return ok, msg, serial
 
 
