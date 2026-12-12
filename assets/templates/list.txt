@@ -16,3 +16,4 @@ lang.png
 afk_bar.png
 confirm.png
 guild.png
+battle2.png

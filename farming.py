@@ -192,7 +192,7 @@ class Bot:
             elif self.popup():
                 say("окно, закрываю")
                 calm = 0
-            elif self.find("konoha", "battle"):
+            elif self.find("konoha", "battle", "battle2"):
                 say("главный экран")
                 calm += 1
                 if calm >= 2:
@@ -215,7 +215,7 @@ class Bot:
                 continue
             if p := self.find(*marker.split("|")):
                 return p
-            if p := self.find("back") or self.find(tab):
+            if p := self.find("back") or self.find(*tab.split("|")):
                 self.tap(p, 1.2)
             else:
                 self.sleep(2)
@@ -246,8 +246,10 @@ class Bot:
 
     def afk(self):
         """АФК-прибыль: только через сундук на вкладке «Битва»."""
-        if not (p := self.go("battle", "afk_bar", False)):
+        if not self.go("battle|battle2", "afk_bar|boss", False):
             return "ошибка"
+        if not (p := self.find("afk_bar")):
+            return "нечего забирать (плашки АФК нет)"  # плашка появляется, когда накопилось достаточно
         self.collect = True
         try:
             self.tap((p[0] + 296, p[1] - 160), 1.2)
@@ -260,7 +262,7 @@ class Bot:
         return "забрана" if self.afk_got else "нечего забирать"
 
     def story(self, afk):
-        if not self.go("battle", "afk_bar|boss", afk):
+        if not self.go("battle|battle2", "afk_bar|boss", afk):
             return "ошибка"
         fights = fails = idle = miss = 0
         end = time.time() + 1800
@@ -342,7 +344,7 @@ class Bot:
         """Картинка с ником, силой, валютой и главой."""
         self.grab()
         parts = [self.img[60:125, 120:860]]
-        if self.go("battle", "afk_bar|boss", False):
+        if self.go("battle|battle2", "afk_bar|boss", False):
             ch = self.img[190:250, 540:790]
             parts.append(cv2.copyMakeBorder(ch, 0, 0, 0, 740 - ch.shape[1], cv2.BORDER_CONSTANT))
         with open(path, "wb") as out:
