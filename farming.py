@@ -51,8 +51,18 @@ class Bot:
     def grab(self):
         if self.stop_check():
             raise Stop
-        self.png = screencap(self.serial)
-        img = cv2.imdecode(np.frombuffer(self.png, np.uint8), cv2.IMREAD_COLOR) if self.png else None
+        img = None
+        for _ in range(4):
+            try:
+                self.png = screencap(self.serial)
+                img = cv2.imdecode(np.frombuffer(self.png, np.uint8), cv2.IMREAD_COLOR) if self.png else None
+            except Exception:
+                img = None
+            if img is not None:
+                break
+            subprocess.run([config.ADB_PATH, "connect", self.serial], capture_output=True, timeout=15,
+                           creationflags=bluestacks._NO_WINDOW)
+            self.sleep(1)
         if img is None:
             raise RuntimeError("Не удалось снять экран")
         self.scale = img.shape[1] / 860
@@ -117,6 +127,14 @@ class Bot:
                 f.write(self.png)
             for old in sorted(os.listdir(ERR_DIR))[:-15]:
                 os.remove(os.path.join(ERR_DIR, old))
+        except OSError:
+            pass
+
+    def shot(self, tag):
+        try:
+            os.makedirs(ERR_DIR, exist_ok=True)
+            with open(os.path.join(ERR_DIR, time.strftime(f"%m%d_%H%M%S_{tag}.png")), "wb") as out:
+                out.write(self.png)
         except OSError:
             pass
 
@@ -195,7 +213,7 @@ class Bot:
             self.grab()
             if self.popup(afk):
                 continue
-            if p := self.find(marker):
+            if p := self.find(*marker.split("|")):
                 return p
             if p := self.find("back") or self.find(tab):
                 self.tap(p, 1.2)
@@ -242,9 +260,9 @@ class Bot:
         return "забрана" if self.afk_got else "нечего забирать"
 
     def story(self, afk):
-        if not self.go("battle", "afk_bar", afk):
+        if not self.go("battle", "afk_bar|boss", afk):
             return "ошибка"
-        fights = fails = idle = 0
+        fights = fails = idle = miss = 0
         end = time.time() + 1800
         while time.time() < end:
             self.grab()
@@ -263,10 +281,19 @@ class Bot:
             elif self.popup(afk):
                 continue
             elif (p := self.find("boss")) and fails < 2:
-                fails += 1
+                fails, miss = fails + 1, 0
                 self.tap(p, 2.5)
+            elif not p and fails < 2 and (bar := self.find("afk_bar")):
+                fails += 1  # кнопку не узнали, но жмём по её месту и смотрим, откроется ли меню боя
+                self.log("Кнопка «Босс» не узнана, жму по её месту")
+                self.tap((bar[0] + 337 * self.k, bar[1] + 78 * self.k), 2.5)
             elif p or self.find("afk_bar"):
-                return f"недоступна (вероятно, нужен уровень), боёв: {fights}"
+                miss += 1
+                if miss < 4:
+                    self.sleep(1.5)
+                    continue
+                self.shot("story_unavailable")
+                return f"недоступна (кнопка «Босс» не найдена или не нажимается), скрин в отчёте, боёв: {fights}"
             else:  # экран наград или что-то незнакомое
                 idle += 1
                 if idle > 20:
@@ -315,7 +342,7 @@ class Bot:
         """Картинка с ником, силой, валютой и главой."""
         self.grab()
         parts = [self.img[60:125, 120:860]]
-        if self.go("battle", "afk_bar", False):
+        if self.go("battle", "afk_bar|boss", False):
             ch = self.img[190:250, 540:790]
             parts.append(cv2.copyMakeBorder(ch, 0, 0, 0, 740 - ch.shape[1], cv2.BORDER_CONSTANT))
         with open(path, "wb") as out:
