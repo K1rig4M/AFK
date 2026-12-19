@@ -9,3 +9,7 @@ tufup_keys/
 tufup_repo/
 tufup_keys/
 tufup_repo/
+.venv/
+calib.png
+afk_stats.json
+afk_features_config.json
