@@ -21,6 +21,9 @@ class _UpdatesFinder:
 
 sys.meta_path.insert(0, _UpdatesFinder)
 
+import ui_auto
+ui_auto.install()
+
 from splash import run_splash_and_update
 
 if __name__ == "__main__":

@@ -13,3 +13,5 @@ tufup_repo/
 calib.png
 afk_stats.json
 afk_features_config.json
+
+data/
