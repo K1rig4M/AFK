@@ -22,9 +22,12 @@ jobs:
         run: |
           choco install tesseract -y --no-progress
           Invoke-WebRequest https://github.com/tesseract-ocr/tessdata_fast/raw/main/rus.traineddata -OutFile "C:\Program Files\Tesseract-OCR\tessdata\rus.traineddata"
+      - name: Build number
+        shell: bash
+        run: echo ${{ github.run_number }} > build.txt
       - name: Build
         run: |
-          pyinstaller --onefile --windowed --name App --add-data "assets;assets" --add-data "C:\Program Files\Tesseract-OCR;tesseract" main.py
+          pyinstaller --onefile --windowed --name App --add-data "assets;assets" --add-data "build.txt;." --add-data "C:\Program Files\Tesseract-OCR;tesseract" main.py
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -33,6 +36,6 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: exe-1.9.0
-          make_latest: false
+          tag_name: build-${{ github.run_number }}
+          make_latest: true
           files: dist/App.exe

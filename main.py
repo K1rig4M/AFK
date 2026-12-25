@@ -23,6 +23,8 @@ sys.meta_path.insert(0, _UpdatesFinder)
 
 import ui_auto
 ui_auto.install()
+import selfupdate
+selfupdate.start()
 
 from splash import run_splash_and_update
 
