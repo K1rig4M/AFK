@@ -1,4 +1,5 @@
-import base64, zlib, os, random, subprocess, time
+import base64, zlib, os, random, re, subprocess, sys, time
+from difflib import SequenceMatcher
 import config, bluestacks
 
 try:
@@ -7,10 +8,17 @@ try:
 except Exception:
     cv2 = np = None
 
+try:
+    import pytesseract
+except Exception:
+    pytesseract = None
+
 ERR_DIR = os.path.join(config.BASE_DIR, "errors")
 LOG_FILE = os.path.join(config.BASE_DIR, "app.log")
 FEATURES = {"afk": True, "mail": True, "story": False, "human": True,
-            "guild": False, "guild_level": "low"}
+            "guild": False, "guild_level": "low",
+            "quests": False, "recruit": False, "synth": False, "territory": False,
+            "rewards": [60, 120, 300, 600]}
 MAX_FIGHTS = 20
 # буквы слова «Вперед», 96x24 точки
 FORWARD_WORD = "eNptzzEOwjAMBVBLDGWInI4MloPEJTxYEXfhAh0zpNCjcZQegdFDBKS0akHCkq2nP32/DNYpZbPFL/Nft0Yh7ExKY+FpysFTX1zmnBJ753IkctoXQkJlqU6xCgWzVk+pW+zJKwgm2Gu3+rBYMVcbs2dQiiBqkb0fVCOkqxFhM6ogPG5nAAegtdp4mitOvl9m57rDcTO0s7vtuR/L574BdVcwxw=="
@@ -30,6 +38,55 @@ def screencap(serial):
     r = subprocess.run([config.ADB_PATH, "-s", serial, "exec-out", "screencap", "-p"],
                        capture_output=True, timeout=20, creationflags=bluestacks._NO_WINDOW)
     return r.stdout
+
+
+def ocr_ready():
+    if pytesseract is None:
+        return False
+    base = getattr(sys, "_MEIPASS", None)
+    folder = os.path.join(base, "tesseract") if base else r"C:\Program Files\Tesseract-OCR"
+    if os.path.isdir(folder):
+        pytesseract.pytesseract.tesseract_cmd = os.path.join(folder, "tesseract.exe")
+        os.environ["TESSDATA_PREFIX"] = os.path.join(folder, "tessdata")
+    try:
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:
+        return False
+
+
+def _norm(s):
+    return re.sub(r"[^a-zа-я0-9]", "", s.lower().replace("ё", "е"))
+
+
+def text_rows(img, scale=2):
+    """Строки текста на картинке: [(слово, x, y, ширина, высота), ...]."""
+    gray = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), None, fx=scale, fy=scale)
+    result = []
+    for variant in (gray, 255 - gray):
+        d = pytesseract.image_to_data(variant, lang="rus+eng", config="--psm 11",
+                                      output_type=pytesseract.Output.DICT)
+        rows = {}
+        for i, word in enumerate(d["text"]):
+            if _norm(word):
+                key = (d["block_num"][i], d["par_num"][i], d["line_num"][i])
+                box = [d[k][i] / scale for k in ("left", "top", "width", "height")]
+                rows.setdefault(key, []).append((word, *box))
+        result += rows.values()
+    return result
+
+
+def find_text(rows, phrase):
+    """Где написана фраза: [(x, y, вся строка)], сверху вниз."""
+    target, n, found = _norm(phrase), len(phrase.split()), []
+    for row in rows:
+        for i in range(len(row) - n + 1):
+            part = row[i:i + n]
+            text = _norm("".join(w[0] for w in part))
+            if SequenceMatcher(None, text, target).ratio() >= (1.0 if len(target) <= 4 else 0.75):
+                x = (part[0][1] + part[-1][1] + part[-1][3]) / 2
+                found.append((x, part[0][2] + part[0][4] / 2, " ".join(w[0] for w in row)))
+    return sorted(found, key=lambda m: m[1])
 
 
 class Stop(Exception):
@@ -376,6 +433,127 @@ class Bot:
         self.go("konoha", "mail", False)
         return result
 
+    # ─── функции, где кнопки ищутся по надписям ───
+    def read(self):
+        self.grab()
+        return text_rows(self.img)
+
+    def click(self, *phrases, timeout=8, top=False, pause=1.5):
+        end = time.time() + timeout
+        while True:
+            rows = self.read()
+            for phrase in phrases:
+                if hits := find_text(rows, phrase):
+                    x, y, _ = hits[0 if top else -1]
+                    self.tap((int(x), int(y)), pause, exact=True)
+                    return True
+            if time.time() >= end:
+                return False
+            self.sleep(1)
+
+    def need(self, *phrases, **kw):
+        if not self.click(*phrases, **kw):
+            raise RuntimeError("не найдена кнопка: " + " / ".join(phrases))
+
+    def finished(self):
+        return any("заверш" in w[0].lower() for row in self.read() for w in row)
+
+    def home(self):
+        if not self.go("konoha", "mail", False):
+            raise RuntimeError("не удалось вернуться в Коноху")
+
+    def territory(self):
+        start, battles, misses = time.time(), 0, 0
+        while time.time() - start < 36000 and misses < 3:
+            self.home()
+            self.need("Испытание")
+            self.need("Территория")
+            self.click("Сначала", "Продолжить", "Начать", timeout=4)
+            self.click("Подтвердить", timeout=2)
+            if self.finished():
+                break
+            if self.click("В бой"):
+                battles, misses = battles + 1, 0
+                self.log(f"Территория: бой {battles}")
+                self.sleep(10)
+                if self.finished():
+                    break
+            else:
+                misses += 1
+        took = int(time.time() - start)
+        self.home()
+        return f"боёв: {battles}, заняла {took // 60} мин {took % 60} сек"
+
+    def quests(self):
+        self.home()
+        self.need("Испытание")
+        self.need("Квест", top=True)
+        done = 0
+        for tab in ("Серебра", "Серебра", "Мудреца", "Свитков"):
+            if not self.click(tab, timeout=4):
+                self.log(f"Квест «{tab}» недоступен")
+                continue
+            rows = self.read()
+            hits = sorted(find_text(rows, "Рейд") + find_text(rows, "Вызов"), key=lambda m: m[1])
+            hits = [h for h in hits if not any(c.isdigit() for c in h[2])]  # платные не жмём
+            if not hits:
+                self.log(f"Квест «{tab}»: нет бесплатной кнопки")
+                continue
+            self.tap((int(hits[-1][0]), int(hits[-1][1])), 4, exact=True)
+            self.click("Подтвердить", timeout=3)
+            done += 1
+        self.home()
+        return f"выполнено: {done}"
+
+    def recruit(self, rewards):
+        if not self.go("battle|battle2", "afk_bar|boss", False):
+            raise RuntimeError("не открылась вкладка «Битва»")
+        self.need("Рекрут")
+        taken = refreshes = 0
+        while refreshes <= 30 and taken < 100:
+            chosen = None
+            for x, y, _ in find_text(self.read(), "Принять"):
+                box = self.img[int(y) + 14:int(y) + 52, 100:200]
+                numbers = re.findall(r"\d+", " ".join(w[0] for r in text_rows(box, 4) for w in r)) if box.size else []
+                if any(int(n) in rewards for n in numbers):
+                    chosen = (int(x), int(y))
+                    break
+            if chosen:
+                self.tap(chosen, 1.5, exact=True)
+                text = " ".join(w[0] for r in self.read() for w in r)
+                counter = re.search(r"(\d+)\s*/\s*(\d+)", text)
+                if counter and int(counter[1]) < int(counter[2]):
+                    break
+                self.need("Авто")
+                self.need("Отправка")
+                taken += 1
+            elif self.click("обновить", timeout=4):
+                self.click("Подтвердить", timeout=2)
+                refreshes += 1
+            else:
+                raise RuntimeError("не найдена кнопка «Обновить»")
+        self.home()
+        return f"взято заданий: {taken}, обновлений: {refreshes}"
+
+    def synth(self):
+        self.home()
+        self.need("Мастерская")
+        self.click("Синтез", top=True)
+        made = 0
+        for category in ("Оружие", "Одежда", "Шлем", "Ботинки"):
+            if self.click(category, timeout=4) and self.click("Синтез в клик", timeout=4):
+                made += self.click("Подтвердить", timeout=3)
+                self.click("Нажмите", timeout=2)
+        if self.click("свитков", timeout=4):
+            for _ in range(100):
+                if not (self.click("Добавить", timeout=3) and self.click("Синтез", timeout=3)):
+                    break
+                if find_text(self.read(), "Нет свитков"):
+                    break
+                self.click("Нажмите", timeout=2)
+        self.home()
+        return f"синтез снаряжения: {made}, свитки обработаны"
+
     def snapshot(self, path):
         """Картинка с ником, силой, валютой и главой."""
         self.grab()
@@ -430,6 +608,16 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
                 run("Вклад в гильдию", lambda: bot.guild(f["guild_level"]))
             if f["story"]:
                 run("Сюжетка", lambda: bot.story(f["afk"]))
+            extra = [("quests", "Квесты", bot.quests),
+                     ("recruit", "Рекрут", lambda: bot.recruit(f["rewards"])),
+                     ("synth", "Синтез", bot.synth),
+                     ("territory", "Территория испытаний", bot.territory)]
+            for key, title, func in extra:
+                if f[key]:
+                    if ocr_ready():
+                        run(title, func)
+                    else:
+                        log(f"{title}: нужен новый exe (нет распознавания текста)")
         else:
             lines.append("Вход в игру: не получилось")
     except Stop:

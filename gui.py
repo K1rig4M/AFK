@@ -704,7 +704,9 @@ class MainWindow(QMainWindow):
         fc = card(); fl = QVBoxLayout(fc); fl.setContentsMargins(24, 18, 24, 18); fl.setSpacing(14)
         saved = {**farming.FEATURES, **acc.get("features", {})}
         for fkey, title in [("afk", "Забирать АФК-прибыль"), ("mail", "Забирать почту"),
-                            ("story", "Авто-сюжетка"), ("guild", "Вклад в гильдию"), ("human", "Вести себя как человек (паузы, мисклики)")]:
+                            ("story", "Авто-сюжетка"),
+                            ("quests", "Авто-квесты"), ("recruit", "Авто-рекрут (обновление тратит золото)"),
+                            ("synth", "Авто-синтез"), ("territory", "Территория испытаний"), ("guild", "Вклад в гильдию"), ("human", "Вести себя как человек (паузы, мисклики)")]:
             row = QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
             sw = Switch(); sw.setChecked(saved[fkey]); self.feat_ui[name][fkey] = sw
             sw.toggled.connect(lambda on, n=name, k=fkey: self.set_feature(n, k, on))

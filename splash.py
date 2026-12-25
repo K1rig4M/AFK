@@ -1,31 +1,25 @@
 import math
+import os
 import random
 import sys
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QRectF, QPointF, QElapsedTimer
 from PySide6.QtGui import (QPainter, QColor, QPen, QBrush, QLinearGradient, QRadialGradient,
-                           QConicalGradient, QPainterPath, QFont)
+                           QConicalGradient, QPainterPath, QFont, QPixmap)
 from PySide6.QtWidgets import QApplication, QWidget
 
 import updater
 
 ACCENT = QColor("#7B2CBF")
 ACCENT2 = QColor("#C77DFF")
-BG_TOP = QColor("#160E26")
-BG_BOT = QColor("#0B0914")
-
-W, H, M = 560, 320, 28          # размер карточки и поля под тень
-RADIUS = 24
+W, H, M, RADIUS = 800, 450, 24, 28
+BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 
 
-class Particle:
-    def __init__(self, w, h, fresh=False):
-        self.x = random.uniform(0, w)
-        self.y = random.uniform(0, h) if fresh else h + 5
-        self.r = random.uniform(0.8, 2.2)
-        self.vy = random.uniform(0.15, 0.55)
-        self.vx = random.uniform(-0.12, 0.12)
-        self.a = random.uniform(0.15, 0.6)
+def alpha(color, a):
+    c = QColor(color)
+    c.setAlpha(max(0, min(255, int(a))))
+    return c
 
 
 class SplashWidget(QWidget):
@@ -34,146 +28,146 @@ class SplashWidget(QWidget):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SplashScreen)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFixedSize(W + 2 * M, H + 2 * M)
-
-        self.clock = QElapsedTimer(); self.clock.start()
-        self.particles = [Particle(W, H, fresh=True) for _ in range(45)]
+        self.art = QPixmap(os.path.join(BASE, "assets", "splash.jpg"))
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.particles = [(random.random(), random.random(), random.uniform(.02, .08),
+                           random.uniform(1, 3), random.uniform(0, 6)) for _ in range(40)]
         self.status = "Проверка обновлений"
-        self.status_alpha = 1.0
-        self.progress = None        # None = бесконечная загрузка, иначе 0..1
+        self.progress = None
         self.target_progress = None
         self.opacity = 0.0
         self.fading_out = False
         self.on_faded = None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(16)
 
-        self.timer = QTimer(self); self.timer.timeout.connect(self._tick); self.timer.start(16)
-
-    # ─── API ───
     def set_status(self, text):
-        self.status = text; self.status_alpha = 0.0
+        self.status = text
 
     def finish(self, text, callback):
-        """Довести полосу до 100% и вызвать callback."""
         self.set_status(text)
         self.progress = 0.0 if self.progress is None else self.progress
         self.target_progress = 1.0
-        QTimer.singleShot(900, callback)
+        QTimer.singleShot(1400, callback)
 
     def fade_out(self, callback=None):
-        self.fading_out = True; self.on_faded = callback
+        self.fading_out = True
+        self.on_faded = callback
 
-    # ─── анимация ───
     def _tick(self):
-        if self.fading_out:
-            self.opacity = max(0.0, self.opacity - 0.06)
-            if self.opacity == 0.0:
-                self.timer.stop(); self.close()
-                if self.on_faded: self.on_faded()
-                return
-        else:
-            self.opacity = min(1.0, self.opacity + 0.05)
+        self.opacity = max(0.0, self.opacity - .06) if self.fading_out else min(1.0, self.opacity + .05)
         self.setWindowOpacity(self.opacity)
-
-        self.status_alpha = min(1.0, self.status_alpha + 0.06)
+        if self.fading_out and self.opacity == 0.0:
+            self.timer.stop()
+            self.close()
+            if self.on_faded:
+                self.on_faded()
+            return
         if self.target_progress is not None:
-            self.progress += (self.target_progress - self.progress) * 0.12
-
-        for p in self.particles:
-            p.y -= p.vy; p.x += p.vx
-            if p.y < -5:
-                p.__init__(W, H)
+            self.progress += (self.target_progress - self.progress) * .06
         self.update()
 
-    def paintEvent(self, e):
+    def paintEvent(self, event):
         t = self.clock.elapsed() / 1000.0
-        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         card = QRectF(M, M, W, H)
-
-        # мягкая тень + свечение
-        for i in range(M, 0, -2):
-            a = int(55 * (1 - i / M) ** 2)
-            glow = QColor(ACCENT); glow.setAlpha(a // 2)
-            p.setPen(Qt.NoPen); p.setBrush(glow)
+        p.setPen(Qt.NoPen)
+        for i in range(M, 0, -3):
+            p.setBrush(alpha(ACCENT, 34 * (1 - i / M) ** 2))
             p.drawRoundedRect(card.adjusted(-i, -i, i, i), RADIUS + i, RADIUS + i)
 
-        # фон карточки
-        path = QPainterPath(); path.addRoundedRect(card, RADIUS, RADIUS)
-        bg = QLinearGradient(card.topLeft(), card.bottomLeft())
-        bg.setColorAt(0, BG_TOP); bg.setColorAt(1, BG_BOT)
-        p.fillPath(path, bg)
+        path = QPainterPath()
+        path.addRoundedRect(card, RADIUS, RADIUS)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(card, QColor("#160E26"))
+        if not self.art.isNull():
+            zoom = 1.02 + .02 * math.sin(t * .6)          # картинка медленно «дышит»
+            w, h = W * zoom, H * zoom
+            p.drawPixmap(QRectF(M - (w - W) / 2, M - (h - H) / 2, w, h), self.art, QRectF(self.art.rect()))
+        shade = QLinearGradient(0, card.bottom() - 200, 0, card.bottom())
+        shade.setColorAt(0, QColor(16, 8, 34, 0))
+        shade.setColorAt(1, QColor(16, 8, 34, 225))
+        p.fillRect(card, shade)
 
-        p.save(); p.setClipPath(path)
-        # большое размытое пятно, которое медленно плавает
-        cx = card.center().x() + math.sin(t * 0.6) * 120
-        cy = card.top() + 80 + math.cos(t * 0.45) * 40
-        blob = QRadialGradient(QPointF(cx, cy), 260)
-        c1 = QColor(ACCENT); c1.setAlpha(70); blob.setColorAt(0, c1)
-        blob.setColorAt(1, QColor(0, 0, 0, 0))
-        p.fillRect(card, blob)
-        # частицы
-        p.setPen(Qt.NoPen)
-        for pt in self.particles:
-            c = QColor(ACCENT2); c.setAlphaF(pt.a * (0.6 + 0.4 * math.sin(t * 2 + pt.x)))
-            p.setBrush(c); p.drawEllipse(QPointF(card.left() + pt.x, card.top() + pt.y), pt.r, pt.r)
+        for px, py, speed, r, phase in self.particles:     # светящиеся частицы
+            x = card.left() + (px * W + math.sin(t + phase) * 14)
+            y = card.top() + ((py - t * speed) % 1.0) * H
+            a = 120 + 110 * math.sin(t * 2.4 + phase)
+            p.setBrush(alpha(ACCENT2, a * .25))
+            p.drawEllipse(QPointF(x, y), r * 3, r * 3)
+            p.setBrush(QColor(255, 255, 255, max(0, int(a))))
+            p.drawEllipse(QPointF(x, y), r * .7, r * .7)
         p.restore()
 
-        # бегущая градиентная рамка
-        cg = QConicalGradient(card.center(), (-t * 120) % 360)
-        cg.setColorAt(0.00, ACCENT2)
-        cg.setColorAt(0.15, ACCENT)
-        cg.setColorAt(0.40, QColor(123, 44, 191, 40))
-        cg.setColorAt(0.60, QColor(123, 44, 191, 40))
-        cg.setColorAt(0.85, ACCENT)
-        cg.setColorAt(1.00, ACCENT2)
-        p.setBrush(Qt.NoBrush); p.setPen(QPen(QBrush(cg), 2.0))
-        p.drawRoundedRect(card.adjusted(1, 1, -1, -1), RADIUS - 1, RADIUS - 1)
+        left = card.left() + 34
+        center = QPointF(left + 28, card.bottom() - 112)   # крутящиеся кольца
+        core = QRadialGradient(center, 30)
+        core.setColorAt(0, alpha(ACCENT2, 220))
+        core.setColorAt(1, alpha(ACCENT, 0))
+        p.setBrush(core)
+        p.drawEllipse(center, 30, 30)
+        p.setBrush(Qt.NoBrush)
+        for radius, speed, span, width in ((14, 260, 110, 3), (21, -180, 150, 2.4), (28, 110, 70, 2)):
+            pen = QPen(QColor(255, 255, 255, 230) if radius == 14 else ACCENT2, width)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            ring = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
+            start = (t * speed) % 360
+            p.drawArc(ring, int(start * 16), span * 16)
+            p.drawArc(ring, int((start + 180) * 16), span * 8)
 
-        # центральный спиннер: ядро + три кольца-дуги
-        center = QPointF(card.center().x(), card.top() + 125)
-        pulse = 0.5 + 0.5 * math.sin(t * 3)
-        core = QRadialGradient(center, 34 + 6 * pulse)
-        cc = QColor(ACCENT2); cc.setAlpha(200); core.setColorAt(0, cc)
-        cm = QColor(ACCENT); cm.setAlpha(90); core.setColorAt(0.5, cm)
-        core.setColorAt(1, QColor(0, 0, 0, 0))
-        p.setPen(Qt.NoPen); p.setBrush(core); p.drawEllipse(center, 40, 40)
-        p.setBrush(QColor(255, 255, 255, 230)); p.drawEllipse(center, 4 + 1.5 * pulse, 4 + 1.5 * pulse)
-
-        for i, (rad, speed, span, width) in enumerate([(30, 200, 100, 3.0), (44, -140, 140, 2.0), (58, 90, 60, 1.5)]):
-            col = QColor(ACCENT2 if i == 0 else ACCENT); col.setAlpha(230 - i * 50)
-            pen = QPen(col, width); pen.setCapStyle(Qt.RoundCap); p.setPen(pen); p.setBrush(Qt.NoBrush)
-            r = QRectF(center.x() - rad, center.y() - rad, rad * 2, rad * 2)
-            start = (t * speed + i * 120) % 360
-            p.drawArc(r, int(start * 16), int(span * 16))
-            p.drawArc(r, int((start + 180) * 16), int(span * 0.4 * 16))
-
-        # орбитальные точки
-        for k in range(3):
-            ang = t * 1.6 + k * 2 * math.pi / 3
-            ox = center.x() + math.cos(ang) * 72; oy = center.y() + math.sin(ang) * 72 * 0.35
-            d = QColor(ACCENT2); d.setAlpha(180); p.setPen(Qt.NoPen); p.setBrush(d)
-            p.drawEllipse(QPointF(ox, oy), 2.5, 2.5)
-
-        # статус
+        p.setPen(QColor(255, 255, 255))
+        p.setFont(QFont("Segoe UI", 28, QFont.Bold))
+        p.drawText(QRectF(left + 70, center.y() - 34, 300, 44), Qt.AlignLeft | Qt.AlignVCenter, "AFK")
+        p.setFont(QFont("Segoe UI", 10))
+        p.setPen(QColor(225, 212, 250))
         dots = "." * (int(t * 2.5) % 4) if self.target_progress is None else ""
-        f = QFont("Segoe UI", 11); f.setLetterSpacing(QFont.AbsoluteSpacing, 0.6); p.setFont(f)
-        sc = QColor(220, 210, 240); sc.setAlphaF(0.85 * self.status_alpha); p.setPen(sc)
-        p.drawText(QRectF(card.left(), card.bottom() - 92, W, 24), Qt.AlignCenter, self.status + dots)
+        p.drawText(QRectF(left + 72, center.y() + 8, 330, 22), Qt.AlignLeft, self.status + dots)
 
-        # полоса загрузки
-        bar = QRectF(card.left() + 70, card.bottom() - 52, W - 140, 6)
-        p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 18)); p.drawRoundedRect(bar, 3, 3)
-        lg = QLinearGradient(bar.topLeft(), bar.topRight())
-        lg.setColorAt(0, ACCENT); lg.setColorAt(1, ACCENT2); p.setBrush(lg)
+        bar = QRectF(left, card.bottom() - 52, 390, 12)    # ползунок
+        p.setPen(QPen(alpha(ACCENT2, 110), 1))
+        p.setBrush(QColor(20, 10, 40, 190))
+        p.drawRoundedRect(bar, 6, 6)
         if self.progress is None:
-            seg = bar.width() * 0.28
-            x = bar.left() + ((t * 0.7) % 1.0) * (bar.width() + seg) - seg
+            seg = bar.width() * .3
+            x = bar.left() + (t * .7 % 1.0) * (bar.width() + seg) - seg
             fill = QRectF(max(bar.left(), x), bar.top(), 0, bar.height())
             fill.setRight(min(bar.right(), x + seg))
-            if fill.width() > 0: p.drawRoundedRect(fill, 3, 3)
         else:
-            fill = QRectF(bar.left(), bar.top(), bar.width() * self.progress, bar.height())
-            p.drawRoundedRect(fill, 3, 3)
-            gl = QColor(ACCENT2); gl.setAlpha(120); p.setBrush(gl)
-            p.drawEllipse(QPointF(fill.right(), bar.center().y()), 6, 6)
+            fill = QRectF(bar.left(), bar.top(), max(12, bar.width() * self.progress), bar.height())
+        if fill.width() > 0:
+            grad = QLinearGradient(bar.topLeft(), bar.topRight())
+            grad.setColorAt(0, ACCENT)
+            grad.setColorAt(1, ACCENT2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(grad)
+            p.drawRoundedRect(fill, 6, 6)
+            shine_x = fill.left() + (t * 180) % (fill.width() + 60) - 30
+            shine = QLinearGradient(shine_x - 24, 0, shine_x + 24, 0)
+            shine.setColorAt(0, QColor(255, 255, 255, 0))
+            shine.setColorAt(.5, QColor(255, 255, 255, 150))
+            shine.setColorAt(1, QColor(255, 255, 255, 0))
+            p.setBrush(shine)
+            p.drawRoundedRect(fill, 6, 6)
+            knob = QPointF(fill.right(), bar.center().y())
+            p.setBrush(alpha(ACCENT2, 90))
+            p.drawEllipse(knob, 12 + 2 * math.sin(t * 5), 12 + 2 * math.sin(t * 5))
+            p.setBrush(QColor(255, 255, 255))
+            p.drawEllipse(knob, 5, 5)
+        if self.progress is not None:
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QRectF(bar.right() + 16, bar.top() - 5, 60, 22), Qt.AlignLeft, f"{round(self.progress * 100)}%")
+
+        border = QConicalGradient(card.center(), (-t * 100) % 360)
+        for pos, color in ((0, ACCENT2), (.2, alpha(ACCENT, 60)), (.8, alpha(ACCENT, 60)), (1, ACCENT2)):
+            border.setColorAt(pos, color)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QBrush(border), 2))
+        p.drawRoundedRect(card.adjusted(1, 1, -1, -1), RADIUS - 1, RADIUS - 1)
         p.end()
 
 
