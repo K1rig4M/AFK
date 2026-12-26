@@ -48,9 +48,11 @@ _drop_stale_updates()
 sys.meta_path.insert(0, _UpdatesFinder)
 
 import selfupdate
-selfupdate.start()
 
 from splash import run_splash_and_update
 
 if __name__ == "__main__":
+    import selfupdate
+    if selfupdate.offer():
+        sys.exit(0)
     run_splash_and_update()
