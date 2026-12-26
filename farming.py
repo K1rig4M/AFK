@@ -433,30 +433,37 @@ class Bot:
         self.go("konoha", "mail", False)
         return result
 
-    # ─── функции, где кнопки ищутся по надписям ───
-    def read(self):
-        self.grab()
-        return text_rows(self.img)
-
-    def click(self, *phrases, timeout=8, top=False, pause=1.5):
+    # ─── функции, где кнопки ищутся по картинкам ───
+    def press(self, *names, timeout=8, pause=1.5):
         end = time.time() + timeout
         while True:
-            rows = self.read()
-            for phrase in phrases:
-                if hits := find_text(rows, phrase):
-                    x, y, _ = hits[0 if top else -1]
-                    self.tap((int(x), int(y)), pause, exact=True)
-                    return True
+            self.grab()
+            if p := self.find(*["x_" + n for n in names]):
+                self.tap(p, pause, exact=True)
+                return True
             if time.time() >= end:
                 return False
-            self.sleep(1)
+            self.sleep(0.7)
 
-    def need(self, *phrases, **kw):
-        if not self.click(*phrases, **kw):
-            raise RuntimeError("не найдена кнопка: " + " / ".join(phrases))
+    def need(self, *names, **kw):
+        if not self.press(*names, **kw):
+            raise RuntimeError("не найдена кнопка: " + "/".join(names))
+
+    def find_all(self, name):
+        t = cv2.resize(self.template(name), None, fx=self.k, fy=self.k)
+        res = cv2.matchTemplate(self.img, t, cv2.TM_CCOEFF_NORMED)
+        found = []
+        for y, x in zip(*np.where(res >= 0.84)):
+            p = (int(x) + t.shape[1] // 2, int(y) + t.shape[0] // 2)
+            if all(abs(p[1] - q[1]) > 20 for q in found):
+                found.append(p)
+        return found
 
     def finished(self):
-        return any("заверш" in w[0].lower() for row in self.read() for w in row)
+        if not ocr_ready():
+            return False
+        self.grab()
+        return any("заверш" in w[0].lower() for row in text_rows(self.img) for w in row)
 
     def home(self):
         if not self.go("konoha", "mail", False):
@@ -466,13 +473,13 @@ class Bot:
         start, battles, misses = time.time(), 0, 0
         while time.time() - start < 36000 and misses < 3:
             self.home()
-            self.need("Испытание")
-            self.need("Территория")
-            self.click("Сначала", "Продолжить", "Начать", timeout=4)
-            self.click("Подтвердить", timeout=2)
+            self.need("nav_trial")
+            self.need("territory")
+            self.press("start", timeout=4)
+            self.press("ok", timeout=2)
             if self.finished():
                 break
-            if self.click("В бой"):
+            if self.press("battle"):
                 battles, misses = battles + 1, 0
                 self.log(f"Территория: бой {battles}")
                 self.sleep(10)
@@ -480,55 +487,57 @@ class Bot:
                     break
             else:
                 misses += 1
+                self.save_error("не появилась кнопка «В бой»")
         took = int(time.time() - start)
         self.home()
-        return f"боёв: {battles}, заняла {took // 60} мин {took % 60} сек"
+        return f"боёв: {battles}, заняло {took // 60} мин {took % 60} сек"
 
     def quests(self):
         self.home()
-        self.need("Испытание")
-        self.need("Квест", top=True)
+        self.need("nav_trial")
+        self.need("quest")
         done = 0
-        for tab in ("Серебра", "Серебра", "Мудреца", "Свитков"):
-            if not self.click(tab, timeout=4):
-                self.log(f"Квест «{tab}» недоступен")
+        for tab in ("silver", "silver", "gear", "scrolls"):
+            if not self.press("tab_" + tab, timeout=4) and tab != "silver":
+                self.log(f"Квест {tab}: недоступен")
                 continue
-            rows = self.read()
-            hits = sorted(find_text(rows, "Рейд") + find_text(rows, "Вызов"), key=lambda m: m[1])
-            hits = [h for h in hits if not any(c.isdigit() for c in h[2])]  # платные не жмём
-            if not hits:
-                self.log(f"Квест «{tab}»: нет бесплатной кнопки")
-                continue
-            self.tap((int(hits[-1][0]), int(hits[-1][1])), 4, exact=True)
-            self.click("Подтвердить", timeout=3)
-            done += 1
+            if self.press("raid", timeout=4, pause=3):
+                self.press("ok", timeout=4)
+                done += 1
         self.home()
         return f"выполнено: {done}"
+
+    def wanted(self, y, rewards):
+        box = self.img[y + 14:y + 52, 100:200]
+        if box.size == 0:
+            return False
+        if 60 in rewards:
+            t = self.template("x_r60")
+            if box.shape[0] >= t.shape[0] and cv2.matchTemplate(box, t, cv2.TM_CCOEFF_NORMED).max() > 0.85:
+                return True
+        if not ocr_ready():
+            return False
+        numbers = re.findall(r"\d+", " ".join(w[0] for r in text_rows(box, 4) for w in r))
+        return any(int(n) in rewards for n in numbers)
 
     def recruit(self, rewards):
         if not self.go("battle|battle2", "afk_bar|boss", False):
             raise RuntimeError("не открылась вкладка «Битва»")
-        self.need("Рекрут")
+        self.need("recruit")
         taken = refreshes = 0
         while refreshes <= 30 and taken < 100:
-            chosen = None
-            for x, y, _ in find_text(self.read(), "Принять"):
-                box = self.img[int(y) + 14:int(y) + 52, 100:200]
-                numbers = re.findall(r"\d+", " ".join(w[0] for r in text_rows(box, 4) for w in r)) if box.size else []
-                if any(int(n) in rewards for n in numbers):
-                    chosen = (int(x), int(y))
-                    break
+            self.grab()
+            chosen = next((p for p in self.find_all("x_accept") if self.wanted(p[1], rewards)), None)
             if chosen:
                 self.tap(chosen, 1.5, exact=True)
-                text = " ".join(w[0] for r in self.read() for w in r)
-                counter = re.search(r"(\d+)\s*/\s*(\d+)", text)
-                if counter and int(counter[1]) < int(counter[2]):
+                self.need("auto")
+                self.need("send")
+                self.grab()
+                if self.find("x_send"):  # окно не закрылось: донесения закончились
                     break
-                self.need("Авто")
-                self.need("Отправка")
                 taken += 1
-            elif self.click("обновить", timeout=4):
-                self.click("Подтвердить", timeout=2)
+            elif self.press("refresh", timeout=4):
+                self.press("ok", "synth_yes", timeout=2)
                 refreshes += 1
             else:
                 raise RuntimeError("не найдена кнопка «Обновить»")
@@ -537,22 +546,27 @@ class Bot:
 
     def synth(self):
         self.home()
-        self.need("Мастерская")
-        self.click("Синтез", top=True)
-        made = 0
-        for category in ("Оружие", "Одежда", "Шлем", "Ботинки"):
-            if self.click(category, timeout=4) and self.click("Синтез в клик", timeout=4):
-                made += self.click("Подтвердить", timeout=3)
-                self.click("Нажмите", timeout=2)
-        if self.click("свитков", timeout=4):
-            for _ in range(100):
-                if not (self.click("Добавить", timeout=3) and self.click("Синтез", timeout=3)):
+        self.grab()
+        hits = find_text(text_rows(self.img), "Мастерская") if ocr_ready() else []
+        if not hits:
+            raise RuntimeError("не найдена «Мастерская»")
+        self.tap((int(hits[-1][0]), int(hits[-1][1])), 2, exact=True)
+        made = scrolls = 0
+        for category in ("weapon", "cloth", "helmet", "boots"):
+            self.press("cat_" + category, timeout=3)
+            if self.press("synth_click", timeout=3) and self.press("synth_yes", "ok", timeout=3, pause=2.5):
+                made += 1
+                self.grab()
+                self.popup()
+        if self.press("tab_make", timeout=4):
+            while scrolls < 100 and self.press("add", timeout=3) and self.press("synth", timeout=3, pause=2):
+                self.grab()
+                if not (p := self.find("x_congrats")):
                     break
-                if find_text(self.read(), "Нет свитков"):
-                    break
-                self.click("Нажмите", timeout=2)
+                self.tap((430, p[1] + 540), 1, exact=True)
+                scrolls += 1
         self.home()
-        return f"синтез снаряжения: {made}, свитки обработаны"
+        return f"снаряжение: {made}, свитки: {scrolls}"
 
     def snapshot(self, path):
         """Картинка с ником, силой, валютой и главой."""
@@ -614,10 +628,8 @@ def farm_account(serial, log=print, stop_check=lambda: False, features=None):
                      ("territory", "Территория испытаний", bot.territory)]
             for key, title, func in extra:
                 if f[key]:
-                    if ocr_ready():
-                        run(title, func)
-                    else:
-                        log(f"{title}: нужен новый exe (нет распознавания текста)")
+                    ocr_ready()
+                    run(title, func)
         else:
             lines.append("Вход в игру: не получилось")
     except Stop:
